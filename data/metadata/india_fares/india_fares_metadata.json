@@ -1,0 +1,49 @@
+{
+  "dataset_id": "india_fares",
+  "source_filename": "Airlines_Price.csv",
+  "source_sha256": "84991ce3503949aeed52ec52b379ba35878d9d7a220ddeac83e249d1812a134e",
+  "processing_version": "1.0.0",
+  "backend_project_version": "0.1.0",
+  "generated_at_utc": "2026-12-09T13:51:21.999840+00:00",
+  "source_record_count": 10683,
+  "processed_record_count": 10683,
+  "output_filename": "india_fares_processed.parquet",
+  "source_row_number_min": 2,
+  "source_row_number_max": 10684,
+  "original_missing_value_counts": {
+    "Airline": 0,
+    "Date_of_Journey": 0,
+    "Source": 0,
+    "Destination": 0,
+    "Route": 1,
+    "Dep_Time": 0,
+    "Arrival_Time": 0,
+    "Duration": 0,
+    "Total_Stops": 1,
+    "Additional_Info": 0,
+    "Price": 0
+  },
+  "derived_fields": {
+    "journey_date_parsed": "datetime64[us]",
+    "journey_date_parse_failed": "bool",
+    "departure_minutes_after_midnight": "Int64",
+    "departure_time_parse_failed": "bool",
+    "arrival_contains_embedded_date": "bool",
+    "duration_minutes": "Int64",
+    "duration_parse_failed": "bool",
+    "duration_over_24_hours": "bool",
+    "route_or_stops_missing": "bool",
+    "is_exact_duplicate_group_member": "bool",
+    "price_tukey_iqr_outlier": "bool"
+  },
+  "quality_flag_counts": {
+    "journey_date_parse_failed": 0,
+    "departure_time_parse_failed": 0,
+    "arrival_contains_embedded_date": 4335,
+    "duration_parse_failed": 0,
+    "duration_over_24_hours": 1093,
+    "route_or_stops_missing": 1,
+    "is_exact_duplicate_group_member": 415,
+    "price_tukey_iqr_outlier": 94
+  }
+}
