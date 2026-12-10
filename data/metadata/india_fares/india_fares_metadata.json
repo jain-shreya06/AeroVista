@@ -7,9 +7,80 @@
   "generated_at_utc": "2026-12-09T13:51:21.999840+00:00",
   "source_record_count": 10683,
   "processed_record_count": 10683,
+  "source_column_count": 11,
+  "source_columns": [
+    "Airline",
+    "Date_of_Journey",
+    "Source",
+    "Destination",
+    "Route",
+    "Dep_Time",
+    "Arrival_Time",
+    "Duration",
+    "Total_Stops",
+    "Additional_Info",
+    "Price"
+  ],
+  "processed_column_count": 23,
+  "processed_column_groups": {
+    "original_source_columns": [
+      "Airline",
+      "Date_of_Journey",
+      "Source",
+      "Destination",
+      "Route",
+      "Dep_Time",
+      "Arrival_Time",
+      "Duration",
+      "Total_Stops",
+      "Additional_Info",
+      "Price"
+    ],
+    "derived_columns": [
+      "journey_date_parsed",
+      "journey_date_parse_failed",
+      "departure_minutes_after_midnight",
+      "departure_time_parse_failed",
+      "arrival_contains_embedded_date",
+      "duration_minutes",
+      "duration_parse_failed",
+      "duration_over_24_hours",
+      "route_or_stops_missing",
+      "is_exact_duplicate_group_member",
+      "price_tukey_iqr_outlier"
+    ],
+    "lineage_columns": [
+      "source_row_number"
+    ]
+  },
   "output_filename": "india_fares_processed.parquet",
   "source_row_number_min": 2,
   "source_row_number_max": 10684,
+  "journey_date_reporting_period": {
+    "basis": "journey date (Date_of_Journey)",
+    "earliest": "2019-03-01",
+    "latest": "2019-06-27"
+  },
+  "arrival_time_quality_note": "4,335 Arrival_Time values contain embedded dates from 2023. These arrival-time dates are separate from the journey-date reporting period and are not corrected.",
+  "data_limitations": [
+    "The dataset represents historical India-focused flight-fare observations.",
+    "Currency is not established by the available dataset documentation; no currency is assigned.",
+    "Booking conditions, fare class, taxes, and observation or collection timestamps are not established.",
+    "The dataset does not establish current or live fares.",
+    "The available data and documentation do not establish population representativeness or predictive accuracy."
+  ],
+  "processing_and_handling_decisions": [
+    "The raw source data remains unchanged.",
+    "Missing Route and Total_Stops values are preserved.",
+    "Exact duplicate records are retained and flagged, not removed.",
+    "Journey dates are parsed into a separate derived field; the original Date_of_Journey values are preserved.",
+    "Original Arrival_Time strings are preserved; embedded dates are not corrected.",
+    "Durations exceeding 24 hours are retained and flagged.",
+    "City and category labels are not automatically normalized.",
+    "Missing Route or Total_Stops values are flagged, and route or stop values are not automatically corrected. Broader consistency between non-missing Route and Total_Stops values is not evaluated by the current processing logic.",
+    "Fare outliers are flagged using the approved Tukey IQR rule and are not deleted.",
+    "No currency assumption or missing-value imputation is applied."
+  ],
   "original_missing_value_counts": {
     "Airline": 0,
     "Date_of_Journey": 0,
@@ -35,6 +106,19 @@
     "route_or_stops_missing": "bool",
     "is_exact_duplicate_group_member": "bool",
     "price_tukey_iqr_outlier": "bool"
+  },
+  "derived_field_definitions": {
+    "journey_date_parsed": "Date_of_Journey parsed using the day-month-year format into a separate date field; invalid or missing values are null, and the original source value is unchanged.",
+    "journey_date_parse_failed": "True when a non-missing Date_of_Journey value fails parsing or does not round-trip to the original day-month-year string; missing values are not flagged.",
+    "departure_minutes_after_midnight": "Dep_Time parsed as a valid 24-hour HH:MM clock value and converted to minutes after midnight; invalid or missing values are null.",
+    "departure_time_parse_failed": "True when a non-missing Dep_Time value is not a valid 24-hour HH:MM clock value; missing values are not flagged.",
+    "arrival_contains_embedded_date": "True when the entire Arrival_Time string is a valid, round-tripping DD-MM-YYYY HH:MM date-time; otherwise false.",
+    "duration_minutes": "Recognized duration hour and minute components converted to total minutes, with a minute component no greater than 59; invalid or missing values are null.",
+    "duration_parse_failed": "True when a non-missing Duration value cannot be parsed; missing values are not flagged.",
+    "duration_over_24_hours": "True when parsed duration_minutes is greater than 1,440; missing or invalid durations are false.",
+    "route_or_stops_missing": "True when either Route or Total_Stops is missing.",
+    "is_exact_duplicate_group_member": "True for every row in a group whose values match across all 11 original source columns; duplicate rows are retained.",
+    "price_tukey_iqr_outlier": "True when Price is strictly below Q1 - 1.5 times IQR or above Q3 + 1.5 times IQR, using linear quartiles over all non-missing source fares, including duplicates; missing prices are false."
   },
   "quality_flag_counts": {
     "journey_date_parse_failed": 0,
