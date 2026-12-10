@@ -163,21 +163,64 @@ def _validate_parquet_round_trip(
         )
 
 
+def _cleanup_paths(
+    paths: list[Path],
+    *,
+    context: str,
+    original_error: BaseException | None = None,
+) -> None:
+    cleanup_errors: list[tuple[Path, BaseException]] = []
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except BaseException as exc:
+            cleanup_errors.append((path, exc))
+
+    if original_error is not None:
+        for path, cleanup_error in cleanup_errors:
+            original_error.add_note(
+                f"Additionally, {context} could not remove {path}: "
+                f"{cleanup_error}"
+            )
+        return
+
+    if cleanup_errors:
+        path, cleanup_error = cleanup_errors[0]
+        error = IndiaFareProcessedDataError(
+            f"{context} could not remove temporary path {path}: {cleanup_error}"
+        )
+        for extra_path, extra_error in cleanup_errors[1:]:
+            error.add_note(
+                f"Additional cleanup failure for {extra_path}: {extra_error}"
+            )
+        raise error from cleanup_error
+
+
+def _remove_temp_after_failure(path: Path, original_error: BaseException) -> None:
+    _cleanup_paths(
+        [path],
+        context="Temporary-file cleanup",
+        original_error=original_error,
+    )
+
+
 def _write_temporary_parquet(frame: pd.DataFrame, directory: Path) -> Path:
     file_descriptor, temporary_name = tempfile.mkstemp(
         prefix=".india_fares_processed_",
         suffix=".parquet.tmp",
         dir=directory,
     )
-    os.close(file_descriptor)
     temporary_path = Path(temporary_name)
     try:
+        os.close(file_descriptor)
         frame.to_parquet(temporary_path, engine="pyarrow", index=False)
-    except (OSError, ImportError, ValueError, TypeError) as exc:
-        temporary_path.unlink(missing_ok=True)
-        raise IndiaFareProcessedDataError(
-            f"Unable to serialize processed India fare Parquet data: {exc}"
-        ) from exc
+    except BaseException as exc:
+        _remove_temp_after_failure(temporary_path, exc)
+        if isinstance(exc, Exception):
+            raise IndiaFareProcessedDataError(
+                f"Unable to serialize processed India fare Parquet data: {exc}"
+            ) from exc
+        raise
     return temporary_path
 
 
@@ -196,11 +239,13 @@ def _write_temporary_metadata(
         with os.fdopen(file_descriptor, "w", encoding="utf-8") as file:
             json.dump(metadata, file, indent=2, allow_nan=False)
             file.write("\n")
-    except (OSError, TypeError, ValueError) as exc:
-        temporary_path.unlink(missing_ok=True)
-        raise IndiaFareProcessedDataError(
-            f"Unable to serialize India fare metadata JSON: {exc}"
-        ) from exc
+    except BaseException as exc:
+        _remove_temp_after_failure(temporary_path, exc)
+        if isinstance(exc, Exception):
+            raise IndiaFareProcessedDataError(
+                f"Unable to serialize India fare metadata JSON: {exc}"
+            ) from exc
+        raise
     return temporary_path
 
 
@@ -220,7 +265,20 @@ def _reserve_output_path(path: Path) -> None:
             f"Unable to reserve India fare output path {path}: {exc}"
         ) from exc
     else:
-        os.close(file_descriptor)
+        try:
+            os.close(file_descriptor)
+        except BaseException as exc:
+            _cleanup_paths(
+                [path],
+                context="Output reservation cleanup",
+                original_error=exc,
+            )
+            if isinstance(exc, Exception):
+                raise IndiaFareProcessedDataError(
+                    f"Unable to complete reservation for India fare output "
+                    f"{path}: {exc}"
+                ) from exc
+            raise
 
 
 def _publish_outputs(
@@ -241,20 +299,34 @@ def _publish_outputs(
         published_paths.append(parquet_path)
         os.replace(metadata_temp, metadata_path)
         published_paths.append(metadata_path)
-    except OSError as exc:
-        for path in published_paths + [
-            reserved for reserved in reserved_paths
+    except BaseException as exc:
+        output_paths_to_remove = published_paths + [
+            reserved
+            for reserved in reserved_paths
             if reserved not in published_paths
-        ]:
-            path.unlink(missing_ok=True)
+        ]
+        _cleanup_paths(
+            output_paths_to_remove,
+            context="Output rollback",
+            original_error=exc,
+        )
+        _cleanup_paths(
+            [parquet_temp, metadata_temp],
+            context="Temporary-file cleanup",
+            original_error=exc,
+        )
         if isinstance(exc, FileExistsError):
             raise
-        raise IndiaFareProcessedDataError(
-            f"Unable to publish India fare outputs: {exc}"
-        ) from exc
-    finally:
-        parquet_temp.unlink(missing_ok=True)
-        metadata_temp.unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise IndiaFareProcessedDataError(
+                f"Unable to publish India fare outputs: {exc}"
+            ) from exc
+        raise
+    else:
+        _cleanup_paths(
+            [parquet_temp, metadata_temp],
+            context="Temporary-file cleanup",
+        )
 
 
 def generate_india_fare_processed_data() -> IndiaFareProcessedDataResult:
@@ -294,6 +366,7 @@ def generate_india_fare_processed_data() -> IndiaFareProcessedDataResult:
 
     parquet_temp: Path | None = None
     metadata_temp: Path | None = None
+    generation_error: BaseException | None = None
     try:
         parquet_temp = _write_temporary_parquet(output_frame, parquet_path.parent)
         try:
@@ -342,11 +415,20 @@ def generate_india_fare_processed_data() -> IndiaFareProcessedDataResult:
         )
         parquet_temp = None
         metadata_temp = None
+    except BaseException as exc:
+        generation_error = exc
+        raise
     finally:
-        if parquet_temp is not None:
-            parquet_temp.unlink(missing_ok=True)
-        if metadata_temp is not None:
-            metadata_temp.unlink(missing_ok=True)
+        remaining_temporary_paths = [
+            path
+            for path in (parquet_temp, metadata_temp)
+            if path is not None
+        ]
+        _cleanup_paths(
+            remaining_temporary_paths,
+            context="Temporary-file cleanup",
+            original_error=generation_error,
+        )
 
     return IndiaFareProcessedDataResult(
         parquet_path=parquet_path,
