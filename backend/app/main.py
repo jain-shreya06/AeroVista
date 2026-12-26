@@ -82,7 +82,11 @@ allowed_origins = _parse_cors_allowed_origins(os.environ.get("CORS_ALLOWED_ORIGI
 
 app = FastAPI(
     title="AeroVista API",
-    description="Aviation intelligence API for India fare and US airline delay insights.",
+    description=(
+        "AeroVista API v1 currently provides read-only metadata for the India fare "
+        "dataset and aggregate US carrier-airport-month delay dataset. API version "
+        "1.0.0 is independent of the backend package version 0.1.0."
+    ),
     version="1.0.0",
 )
 
