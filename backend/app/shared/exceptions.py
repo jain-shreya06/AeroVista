@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorDetail, ErrorResponse, FieldErrorDetail
+from app.shared.errors import DatasetMetadataUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -156,9 +157,24 @@ async def handle_unexpected_exception(
     )
 
 
+async def handle_dataset_metadata_unavailable(
+    _request: Request,
+    _exc: DatasetMetadataUnavailableError,
+) -> JSONResponse:
+    return _error_response(
+        status_code=503,
+        code="DATASET_METADATA_UNAVAILABLE",
+        message="Dataset metadata is temporarily unavailable.",
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register shared API error handlers on the application."""
 
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
+    app.add_exception_handler(
+        DatasetMetadataUnavailableError,
+        handle_dataset_metadata_unavailable,
+    )
     app.add_exception_handler(Exception, handle_unexpected_exception)
