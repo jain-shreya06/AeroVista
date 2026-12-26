@@ -195,7 +195,11 @@ python -m pip install -e ".[visualization]"
 python -m pip install -e ".[research]"
 ```
 
-Other declared groups are `visualization` and `research`. Optional groups are not installed by the core setup. `.env.example` is a configuration reference; Uvicorn does not automatically load it as a dotenv file. Export its Uvicorn settings into the shell environment if you want to use them.
+Other declared groups are `visualization` and `research`. Optional groups are not installed by the core setup. `.env.example` is a configuration reference; Uvicorn does not automatically load it as a dotenv file. Export its settings into the shell environment if you want to use them.
+
+#### CORS configuration
+
+`CORS_ALLOWED_ORIGINS` controls which browser origins may access the API. When unset, it allows the Vite development origin `http://localhost:5173`. Specify multiple origins as a comma-separated list of explicit HTTP/HTTPS origins, for example `http://localhost:5173,http://127.0.0.1:5173`. For production, configure the exact frontend origin or origins in the deployment environment; do not include paths. `.env.example` documents the settings but is not automatically loaded by Uvicorn.
 
 Currently implemented backend routes:
 
