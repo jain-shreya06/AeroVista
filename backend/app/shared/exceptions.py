@@ -10,7 +10,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorDetail, ErrorResponse, FieldErrorDetail
-from app.shared.errors import DatasetMetadataUnavailableError
+from app.shared.errors import (
+    DatasetMetadataUnavailableError,
+    IndiaFareDatasetUnavailableError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +171,17 @@ async def handle_dataset_metadata_unavailable(
     )
 
 
+async def handle_india_fare_dataset_unavailable(
+    _request: Request,
+    _exc: IndiaFareDatasetUnavailableError,
+) -> JSONResponse:
+    return _error_response(
+        status_code=503,
+        code="DATASET_UNAVAILABLE",
+        message="The flight discovery dataset is temporarily unavailable.",
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register shared API error handlers on the application."""
 
@@ -176,5 +190,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         DatasetMetadataUnavailableError,
         handle_dataset_metadata_unavailable,
+    )
+    app.add_exception_handler(
+        IndiaFareDatasetUnavailableError,
+        handle_india_fare_dataset_unavailable,
     )
     app.add_exception_handler(Exception, handle_unexpected_exception)
