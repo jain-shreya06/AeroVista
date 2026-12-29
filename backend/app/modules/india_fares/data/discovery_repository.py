@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import threading
-from datetime import date
+from datetime import date, datetime
 from numbers import Integral
 from pathlib import Path
 from typing import Any, ClassVar
@@ -56,6 +56,17 @@ _STOP_COUNT_LABELS = {
     3: "3 stops",
     4: "4 stops",
 }
+_STOP_LABEL_COUNTS = {label: count for count, label in _STOP_COUNT_LABELS.items()}
+_SORT_COLUMN_NAMES = {
+    "price": "Price",
+    "journey_date_parsed": "journey_date_parsed",
+    "duration_minutes": "duration_minutes",
+    "departure_minutes_after_midnight": "departure_minutes_after_midnight",
+    "total_stops": "Total_Stops",
+    "airline": "Airline",
+    "source": "Source",
+    "destination": "Destination",
+}
 _DERIVED_DTYPES = {
     "journey_date_parsed": "datetime64[us]",
     "journey_date_parse_failed": "bool",
@@ -84,6 +95,20 @@ _EXPECTED_SOURCE_MISSING_COUNTS = {
     for column in _ORIGINAL_COLUMNS
 }
 _EXPECTED_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _normalize_journey_date_sort_key(
+    value: object,
+    pandas_nat: object,
+) -> date | None:
+    if value is None or value is pandas_nat:
+        return None
+    if not isinstance(value, (date, datetime)):
+        return None
+    try:
+        return date(value.year, value.month, value.day)
+    except (AttributeError, OverflowError, TypeError, ValueError):
+        return None
 
 
 def _find_project_root() -> Path:
@@ -154,12 +179,24 @@ class IndiaFareDiscoveryRepository:
         price_max: int | None = None,
         duration_min: int | None = None,
         duration_max: int | None = None,
-    ) -> tuple[tuple[dict[str, object], ...], int]:
-        """Return a filtered page and matching count in source order."""
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[
+        tuple[dict[str, object], ...],
+        int,
+        dict[str, int | float | None],
+    ]:
+        """Return a page, total count, and summary for matching observations."""
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer.")
         if type(limit) is not int or limit < 0:
             raise ValueError("limit must be a non-negative integer.")
+        if sort_order is not None and sort_by is None:
+            raise ValueError("sort_order requires sort_by.")
+        if sort_by is not None and sort_by not in _SORT_COLUMN_NAMES:
+            raise ValueError("sort_by is not a supported field.")
+        if sort_order not in {None, "asc", "desc"}:
+            raise ValueError("sort_order must be 'asc' or 'desc'.")
 
         records = self._get_records()
         airline_index = _PUBLIC_COLUMNS.index("Airline")
@@ -174,9 +211,24 @@ class IndiaFareDiscoveryRepository:
             if total_stops is not None
             else None
         )
+        sort_index = (
+            _PUBLIC_COLUMNS.index(_SORT_COLUMN_NAMES[sort_by])
+            if sort_by is not None
+            else None
+        )
+        descending = sort_order == "desc"
         page_end = offset + limit
         page_rows = []
+        matching_rows = [] if sort_by is not None else None
         total_records = 0
+        price_minimum = None
+        price_maximum = None
+        price_total = 0
+        price_count = 0
+        duration_minimum = None
+        duration_maximum = None
+        duration_total = 0
+        duration_count = 0
         for row in records:
             if airline is not None and row[airline_index] != airline:
                 continue
@@ -217,15 +269,103 @@ class IndiaFareDiscoveryRepository:
                 if duration_max is not None and duration > duration_max:
                     continue
 
-            if offset <= total_records < page_end:
+            if not isinstance(price, bool) and isinstance(price, Integral):
+                price_value = int(price)
+                price_minimum = (
+                    price_value
+                    if price_minimum is None
+                    else min(price_minimum, price_value)
+                )
+                price_maximum = (
+                    price_value
+                    if price_maximum is None
+                    else max(price_maximum, price_value)
+                )
+                price_total += price_value
+                price_count += 1
+
+            if not isinstance(duration, bool) and isinstance(duration, Integral):
+                duration_value = int(duration)
+                duration_minimum = (
+                    duration_value
+                    if duration_minimum is None
+                    else min(duration_minimum, duration_value)
+                )
+                duration_maximum = (
+                    duration_value
+                    if duration_maximum is None
+                    else max(duration_maximum, duration_value)
+                )
+                duration_total += duration_value
+                duration_count += 1
+
+            if matching_rows is not None:
+                matching_rows.append(row)
+            elif offset <= total_records < page_end:
                 page_rows.append(row)
             total_records += 1
+
+        summary = {
+            "price_min": price_minimum,
+            "price_max": price_maximum,
+            "price_mean": round(price_total / price_count, 2)
+            if price_count
+            else None,
+            "duration_min_minutes": duration_minimum,
+            "duration_max_minutes": duration_maximum,
+            "duration_mean_minutes": round(duration_total / duration_count, 2)
+            if duration_count
+            else None,
+        }
+
+        if matching_rows is not None and sort_index is not None:
+            valid_rows = []
+            invalid_rows = []
+            pandas_nat = None
+            if sort_by == "journey_date_parsed":
+                import pandas as pd
+
+                pandas_nat = pd.NaT
+            for row in matching_rows:
+                value = row[sort_index]
+                if sort_by == "total_stops":
+                    value = (
+                        _STOP_LABEL_COUNTS.get(value)
+                        if isinstance(value, str)
+                        else None
+                    )
+                elif sort_by in {
+                    "price",
+                    "duration_minutes",
+                    "departure_minutes_after_midnight",
+                }:
+                    if isinstance(value, bool) or not isinstance(value, Integral):
+                        value = None
+                elif sort_by == "journey_date_parsed":
+                    value = _normalize_journey_date_sort_key(value, pandas_nat)
+                elif not isinstance(value, str):
+                    value = None
+
+                if value is None:
+                    invalid_rows.append(row)
+                else:
+                    valid_rows.append((value, row))
+
+            valid_rows.sort(key=lambda item: item[0], reverse=descending)
+            valid_end = min(page_end, len(valid_rows))
+            page_rows = [row for _, row in valid_rows[offset:valid_end]]
+            invalid_offset = max(offset - len(valid_rows), 0)
+            remaining_limit = limit - len(page_rows)
+            if remaining_limit:
+                page_rows.extend(
+                    invalid_rows[invalid_offset : invalid_offset + remaining_limit]
+                )
 
         page = tuple(
             {column: value for column, value in zip(_PUBLIC_COLUMNS, row)}
             for row in page_rows
         )
-        return page, total_records
+        return page, total_records, summary
 
     def _get_records(self) -> tuple[tuple[object, ...], ...]:
         cache_key = (self._parquet_path, self._metadata_path)

@@ -1,21 +1,33 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictFloat,
     StrictInt,
     StrictStr,
     ValidationInfo,
     field_validator,
 )
 
-from .common import PaginationRequest, SchemaModel
+from .common import PaginationMeta, PaginationRequest, SchemaModel, SuccessResponse
 
 NonNegativeCount = Annotated[StrictInt, Field(ge=0)]
+IndiaFareSortField = Literal[
+    "price",
+    "journey_date_parsed",
+    "duration_minutes",
+    "departure_minutes_after_midnight",
+    "total_stops",
+    "airline",
+    "source",
+    "destination",
+]
+IndiaFareSortOrder = Literal["asc", "desc"]
 
 
 class IndiaFareObservation(SchemaModel):
@@ -146,6 +158,14 @@ class IndiaFareObservationFilter(PaginationRequest):
         default=None,
         description="Inclusive upper bound for parsed duration in minutes.",
     )
+    sort_by: IndiaFareSortField | None = Field(
+        default=None,
+        description="Field used to sort matching observations.",
+    )
+    sort_order: IndiaFareSortOrder | None = Field(
+        default=None,
+        description="Sort direction; requires sort_by.",
+    )
     price_tukey_iqr_outlier: StrictBool | None = Field(
         default=None,
         description="Filter by the processed Tukey-IQR outlier indicator.",
@@ -190,6 +210,53 @@ class IndiaFareObservationFilter(PaginationRequest):
         if value is not None and duration_min is not None and duration_min > value:
             raise ValueError("duration_min must be less than or equal to duration_max.")
         return value
+
+    @field_validator("sort_order")
+    @classmethod
+    def validate_sort_order_requires_field(
+        cls,
+        value: IndiaFareSortOrder | None,
+        info: ValidationInfo,
+    ) -> IndiaFareSortOrder | None:
+        if value is not None and info.data.get("sort_by") is None:
+            raise ValueError("sort_order requires sort_by.")
+        return value
+
+
+class IndiaFareDiscoverySummary(SchemaModel):
+    """Descriptive statistics for all observations matching a discovery query."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    price_min: StrictInt | None = Field(description="Minimum valid fare value.")
+    price_max: StrictInt | None = Field(description="Maximum valid fare value.")
+    price_mean: StrictFloat | None = Field(
+        description="Mean valid fare value, rounded to two decimal places."
+    )
+    duration_min_minutes: StrictInt | None = Field(
+        description="Minimum valid flight duration in minutes."
+    )
+    duration_max_minutes: StrictInt | None = Field(
+        description="Maximum valid flight duration in minutes."
+    )
+    duration_mean_minutes: StrictFloat | None = Field(
+        description="Mean valid flight duration in minutes, rounded to two decimals."
+    )
+
+
+class IndiaFareDiscoveryMeta(SchemaModel):
+    """Metadata returned with an India fare discovery result."""
+
+    pagination: PaginationMeta
+    summary: IndiaFareDiscoverySummary
+
+
+class IndiaFareDiscoveryResponse(
+    SuccessResponse[list[IndiaFareObservation]]
+):
+    """Success envelope for India fare discovery, including result summaries."""
+
+    meta: IndiaFareDiscoveryMeta
 
 
 class IndiaFareOriginalMissingCounts(SchemaModel):

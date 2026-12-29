@@ -12,6 +12,7 @@ from app.modules.india_fares.data.discovery_repository import (
 )
 from app.schemas.common import PaginationMeta, PaginationRequest
 from app.schemas.india_fares import (
+    IndiaFareDiscoverySummary,
     IndiaFareObservation,
     IndiaFareObservationFilter,
 )
@@ -67,6 +68,8 @@ class IndiaFareIntelligenceService:
         price_max: int | None = None,
         duration_min: int | None = None,
         duration_max: int | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
     ) -> IndiaFareDiscoveryPage:
         try:
             filter_request = IndiaFareObservationFilter(
@@ -82,6 +85,8 @@ class IndiaFareIntelligenceService:
                 price_max=price_max,
                 duration_min=duration_min,
                 duration_max=duration_max,
+                sort_by=sort_by,
+                sort_order=sort_order,
             )
         except ValidationError as error:
             raise IndiaFareFilterValidationError(error) from error
@@ -90,7 +95,10 @@ class IndiaFareIntelligenceService:
             page_size=filter_request.page_size,
         )
         offset = (pagination_request.page - 1) * pagination_request.page_size
-        records, total_records = self._discovery_repository.read_page(
+        effective_sort_order = filter_request.sort_order
+        if filter_request.sort_by is not None and effective_sort_order is None:
+            effective_sort_order = "asc"
+        records, total_records, summary_values = self._discovery_repository.read_page(
             offset=offset,
             limit=pagination_request.page_size,
             airline=filter_request.airline,
@@ -103,6 +111,8 @@ class IndiaFareIntelligenceService:
             price_max=filter_request.price_max,
             duration_min=filter_request.duration_min,
             duration_max=filter_request.duration_max,
+            sort_by=filter_request.sort_by,
+            sort_order=effective_sort_order,
         )
         total_pages = ceil(total_records / pagination_request.page_size)
         return IndiaFareDiscoveryPage(
@@ -115,12 +125,14 @@ class IndiaFareIntelligenceService:
                 total_records=total_records,
                 total_pages=total_pages,
             ),
+            summary=IndiaFareDiscoverySummary.model_validate(summary_values),
         )
 
 
 @dataclass(frozen=True)
 class IndiaFareDiscoveryPage:
-    """A typed page of historical observations and its shared pagination data."""
+    """A typed page, pagination data, and complete-result summary."""
 
     observations: tuple[IndiaFareObservation, ...]
     pagination: PaginationMeta
+    summary: IndiaFareDiscoverySummary

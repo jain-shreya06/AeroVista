@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.exceptions import RequestValidationError
@@ -9,10 +9,14 @@ from app.schemas.common import (
     ErrorResponse,
     PageNumber,
     PageSize,
-    ResponseMeta,
     SuccessResponse,
 )
-from app.schemas.india_fares import IndiaFareObservation
+from app.schemas.india_fares import (
+    IndiaFareDiscoveryMeta,
+    IndiaFareDiscoveryResponse,
+    IndiaFareSortField,
+    IndiaFareSortOrder,
+)
 from app.services.india_fares import (
     IndiaFareFilterValidationError,
     IndiaFareIntelligenceService,
@@ -50,12 +54,16 @@ def read_india_fare_metadata(
 
 @router.get(
     "/flights",
-    response_model=SuccessResponse[list[IndiaFareObservation]],
+    response_model=IndiaFareDiscoveryResponse,
     summary="Discover historical India fare observations",
     description=(
-        "Returns a page of observations from the historical India fare dataset in "
-        "its processed source order. These records are not live flight availability "
-        "or current prices."
+        "Returns a page of historical India fare observations with descriptive "
+        "statistics for all matching records. Results retain processed source "
+        "order when sort_by is omitted; explicit sorting is stable and supports "
+        "price, journey_date_parsed, duration_minutes, "
+        "departure_minutes_after_midnight, total_stops, airline, source, and "
+        "destination. These records are not live flight availability or current "
+        "prices."
     ),
     responses={
         503: {
@@ -115,7 +123,21 @@ def read_india_fare_flights(
         ge=0,
         description="Inclusive upper bound for parsed duration in minutes.",
     ),
-) -> SuccessResponse[list[IndiaFareObservation]]:
+    sort_by: str | None = Query(
+        default=None,
+        description=(
+            "Sort field: price, journey_date_parsed, duration_minutes, "
+            "departure_minutes_after_midnight, total_stops, airline, source, "
+            "or destination. Defaults to ascending when sort_order is omitted."
+        ),
+        json_schema_extra={"enum": list(get_args(IndiaFareSortField))},
+    ),
+    sort_order: str | None = Query(
+        default=None,
+        description="Sort direction: asc or desc; requires sort_by.",
+        json_schema_extra={"enum": list(get_args(IndiaFareSortOrder))},
+    ),
+) -> IndiaFareDiscoveryResponse:
     try:
         result = service.discover_flights(
             page=page,
@@ -130,6 +152,8 @@ def read_india_fare_flights(
             price_max=price_max,
             duration_min=duration_min,
             duration_max=duration_max,
+            sort_by=sort_by,
+            sort_order=sort_order,
         )
     except IndiaFareFilterValidationError as error:
         validation_errors = []
@@ -141,7 +165,10 @@ def read_india_fare_flights(
                 location = ("query", *location)
             validation_errors.append({**detail, "loc": location})
         raise RequestValidationError(validation_errors) from error
-    return SuccessResponse(
+    return IndiaFareDiscoveryResponse(
         data=list(result.observations),
-        meta=ResponseMeta(pagination=result.pagination),
+        meta=IndiaFareDiscoveryMeta(
+            pagination=result.pagination,
+            summary=result.summary,
+        ),
     )
