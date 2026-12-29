@@ -82,6 +82,11 @@ def read_india_fare_flights(
         default=None,
         description="Exact destination label.",
     ),
+    total_stops: int | None = Query(
+        default=None,
+        ge=0,
+        description="Exact number of stops.",
+    ),
     journey_date_from: date | None = Query(
         default=None,
         description="Inclusive lower bound for the parsed journey date.",
@@ -89,6 +94,26 @@ def read_india_fare_flights(
     journey_date_to: date | None = Query(
         default=None,
         description="Inclusive upper bound for the parsed journey date.",
+    ),
+    price_min: int | None = Query(
+        default=None,
+        ge=0,
+        description="Inclusive lower bound for the integer fare value.",
+    ),
+    price_max: int | None = Query(
+        default=None,
+        ge=0,
+        description="Inclusive upper bound for the integer fare value.",
+    ),
+    duration_min: int | None = Query(
+        default=None,
+        ge=0,
+        description="Inclusive lower bound for parsed duration in minutes.",
+    ),
+    duration_max: int | None = Query(
+        default=None,
+        ge=0,
+        description="Inclusive upper bound for parsed duration in minutes.",
     ),
 ) -> SuccessResponse[list[IndiaFareObservation]]:
     try:
@@ -98,8 +123,13 @@ def read_india_fare_flights(
             airline=airline,
             source=source,
             destination=destination,
+            total_stops=total_stops,
             journey_date_from=journey_date_from,
             journey_date_to=journey_date_to,
+            price_min=price_min,
+            price_max=price_max,
+            duration_min=duration_min,
+            duration_max=duration_max,
         )
     except IndiaFareFilterValidationError as error:
         validation_errors = []

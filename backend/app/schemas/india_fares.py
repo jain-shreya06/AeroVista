@@ -9,7 +9,8 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
-    model_validator,
+    ValidationInfo,
+    field_validator,
 )
 
 from .common import PaginationRequest, SchemaModel
@@ -115,9 +116,9 @@ class IndiaFareObservationFilter(PaginationRequest):
         description="Exact destination label.",
     )
     route: StrictStr | None = Field(default=None, description="Exact original route.")
-    total_stops: StrictStr | None = Field(
+    total_stops: NonNegativeCount | None = Field(
         default=None,
-        description="Exact original total-stops label.",
+        description="Exact number of stops.",
     )
     journey_date_from: date | None = Field(
         default=None,
@@ -137,26 +138,58 @@ class IndiaFareObservationFilter(PaginationRequest):
         ge=0,
         description="Inclusive upper bound for the integer fare value.",
     )
+    duration_min: NonNegativeCount | None = Field(
+        default=None,
+        description="Inclusive lower bound for parsed duration in minutes.",
+    )
+    duration_max: NonNegativeCount | None = Field(
+        default=None,
+        description="Inclusive upper bound for parsed duration in minutes.",
+    )
     price_tukey_iqr_outlier: StrictBool | None = Field(
         default=None,
         description="Filter by the processed Tukey-IQR outlier indicator.",
     )
 
-    @model_validator(mode="after")
-    def validate_filter_bounds(self) -> IndiaFareObservationFilter:
+    @field_validator("journey_date_to")
+    @classmethod
+    def validate_journey_date_range(
+        cls,
+        value: date | None,
+        info: ValidationInfo,
+    ) -> date | None:
+        journey_date_from = info.data.get("journey_date_from")
         if (
-            self.journey_date_from is not None
-            and self.journey_date_to is not None
-            and self.journey_date_from > self.journey_date_to
+            value is not None
+            and journey_date_from is not None
+            and journey_date_from > value
         ):
             raise ValueError("journey_date_from must be on or before journey_date_to.")
-        if (
-            self.price_min is not None
-            and self.price_max is not None
-            and self.price_min > self.price_max
-        ):
+        return value
+
+    @field_validator("price_max")
+    @classmethod
+    def validate_price_range(
+        cls,
+        value: StrictInt | None,
+        info: ValidationInfo,
+    ) -> StrictInt | None:
+        price_min = info.data.get("price_min")
+        if value is not None and price_min is not None and price_min > value:
             raise ValueError("price_min must be less than or equal to price_max.")
-        return self
+        return value
+
+    @field_validator("duration_max")
+    @classmethod
+    def validate_duration_range(
+        cls,
+        value: NonNegativeCount | None,
+        info: ValidationInfo,
+    ) -> NonNegativeCount | None:
+        duration_min = info.data.get("duration_min")
+        if value is not None and duration_min is not None and duration_min > value:
+            raise ValueError("duration_min must be less than or equal to duration_max.")
+        return value
 
 
 class IndiaFareOriginalMissingCounts(SchemaModel):

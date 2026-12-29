@@ -49,6 +49,13 @@ _DERIVED_COLUMNS = (
 )
 _PUBLIC_COLUMNS = _ORIGINAL_COLUMNS + _DERIVED_COLUMNS
 _PROCESSED_COLUMNS = ("source_row_number",) + _PUBLIC_COLUMNS
+_STOP_COUNT_LABELS = {
+    0: "non-stop",
+    1: "1 stop",
+    2: "2 stops",
+    3: "3 stops",
+    4: "4 stops",
+}
 _DERIVED_DTYPES = {
     "journey_date_parsed": "datetime64[us]",
     "journey_date_parse_failed": "bool",
@@ -140,8 +147,13 @@ class IndiaFareDiscoveryRepository:
         airline: str | None = None,
         source: str | None = None,
         destination: str | None = None,
+        total_stops: int | None = None,
         journey_date_from: date | None = None,
         journey_date_to: date | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        duration_min: int | None = None,
+        duration_max: int | None = None,
     ) -> tuple[tuple[dict[str, object], ...], int]:
         """Return a filtered page and matching count in source order."""
         if type(offset) is not int or offset < 0:
@@ -153,7 +165,15 @@ class IndiaFareDiscoveryRepository:
         airline_index = _PUBLIC_COLUMNS.index("Airline")
         source_index = _PUBLIC_COLUMNS.index("Source")
         destination_index = _PUBLIC_COLUMNS.index("Destination")
+        total_stops_index = _PUBLIC_COLUMNS.index("Total_Stops")
         journey_date_index = _PUBLIC_COLUMNS.index("journey_date_parsed")
+        price_index = _PUBLIC_COLUMNS.index("Price")
+        duration_index = _PUBLIC_COLUMNS.index("duration_minutes")
+        stop_label = (
+            _STOP_COUNT_LABELS.get(total_stops)
+            if total_stops is not None
+            else None
+        )
         page_end = offset + limit
         page_rows = []
         total_records = 0
@@ -163,6 +183,10 @@ class IndiaFareDiscoveryRepository:
             if source is not None and row[source_index] != source:
                 continue
             if destination is not None and row[destination_index] != destination:
+                continue
+            if total_stops is not None and (
+                stop_label is None or row[total_stops_index] != stop_label
+            ):
                 continue
 
             journey_date = row[journey_date_index]
@@ -174,6 +198,24 @@ class IndiaFareDiscoveryRepository:
                 journey_date is None or journey_date > journey_date_to
             ):
                 continue
+
+            price = row[price_index]
+            if price_min is not None or price_max is not None:
+                if isinstance(price, bool) or not isinstance(price, Integral):
+                    continue
+                if price_min is not None and price < price_min:
+                    continue
+                if price_max is not None and price > price_max:
+                    continue
+
+            duration = row[duration_index]
+            if duration_min is not None or duration_max is not None:
+                if isinstance(duration, bool) or not isinstance(duration, Integral):
+                    continue
+                if duration_min is not None and duration < duration_min:
+                    continue
+                if duration_max is not None and duration > duration_max:
+                    continue
 
             if offset <= total_records < page_end:
                 page_rows.append(row)

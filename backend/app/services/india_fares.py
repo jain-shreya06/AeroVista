@@ -60,8 +60,13 @@ class IndiaFareIntelligenceService:
         airline: str | None = None,
         source: str | None = None,
         destination: str | None = None,
+        total_stops: int | None = None,
         journey_date_from: date | None = None,
         journey_date_to: date | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        duration_min: int | None = None,
+        duration_max: int | None = None,
     ) -> IndiaFareDiscoveryPage:
         try:
             filter_request = IndiaFareObservationFilter(
@@ -70,8 +75,13 @@ class IndiaFareIntelligenceService:
                 airline=airline,
                 source=source,
                 destination=destination,
+                total_stops=total_stops,
                 journey_date_from=journey_date_from,
                 journey_date_to=journey_date_to,
+                price_min=price_min,
+                price_max=price_max,
+                duration_min=duration_min,
+                duration_max=duration_max,
             )
         except ValidationError as error:
             raise IndiaFareFilterValidationError(error) from error
@@ -86,8 +96,13 @@ class IndiaFareIntelligenceService:
             airline=filter_request.airline,
             source=filter_request.source,
             destination=filter_request.destination,
+            total_stops=filter_request.total_stops,
             journey_date_from=filter_request.journey_date_from,
             journey_date_to=filter_request.journey_date_to,
+            price_min=filter_request.price_min,
+            price_max=filter_request.price_max,
+            duration_min=filter_request.duration_min,
+            duration_max=filter_request.duration_max,
         )
         total_pages = ceil(total_records / pagination_request.page_size)
         return IndiaFareDiscoveryPage(
