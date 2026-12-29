@@ -1,6 +1,8 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.exceptions import RequestValidationError
 
 from app.api.v1.dependencies import get_india_fare_service
 from app.schemas.common import (
@@ -11,7 +13,10 @@ from app.schemas.common import (
     SuccessResponse,
 )
 from app.schemas.india_fares import IndiaFareObservation
-from app.services.india_fares import IndiaFareIntelligenceService
+from app.services.india_fares import (
+    IndiaFareFilterValidationError,
+    IndiaFareIntelligenceService,
+)
 
 router = APIRouter(
     prefix="/india-fares",
@@ -71,8 +76,41 @@ def read_india_fare_flights(
         le=200,
         description="Number of observations per page (maximum 200).",
     ),
+    airline: str | None = Query(default=None, description="Exact airline label."),
+    source: str | None = Query(default=None, description="Exact source label."),
+    destination: str | None = Query(
+        default=None,
+        description="Exact destination label.",
+    ),
+    journey_date_from: date | None = Query(
+        default=None,
+        description="Inclusive lower bound for the parsed journey date.",
+    ),
+    journey_date_to: date | None = Query(
+        default=None,
+        description="Inclusive upper bound for the parsed journey date.",
+    ),
 ) -> SuccessResponse[list[IndiaFareObservation]]:
-    result = service.discover_flights(page=page, page_size=page_size)
+    try:
+        result = service.discover_flights(
+            page=page,
+            page_size=page_size,
+            airline=airline,
+            source=source,
+            destination=destination,
+            journey_date_from=journey_date_from,
+            journey_date_to=journey_date_to,
+        )
+    except IndiaFareFilterValidationError as error:
+        validation_errors = []
+        for detail in error.validation_error.errors():
+            location = detail.get("loc", ())
+            if not location:
+                location = ("query", "journey_date_from", "journey_date_to")
+            else:
+                location = ("query", *location)
+            validation_errors.append({**detail, "loc": location})
+        raise RequestValidationError(validation_errors) from error
     return SuccessResponse(
         data=list(result.observations),
         meta=ResponseMeta(pagination=result.pagination),

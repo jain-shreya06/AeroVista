@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import threading
+from datetime import date
 from numbers import Integral
 from pathlib import Path
 from typing import Any, ClassVar
@@ -136,19 +137,53 @@ class IndiaFareDiscoveryRepository:
         *,
         offset: int,
         limit: int,
+        airline: str | None = None,
+        source: str | None = None,
+        destination: str | None = None,
+        journey_date_from: date | None = None,
+        journey_date_to: date | None = None,
     ) -> tuple[tuple[dict[str, object], ...], int]:
-        """Return fresh page mappings and the full record count in source order."""
+        """Return a filtered page and matching count in source order."""
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer.")
         if type(limit) is not int or limit < 0:
             raise ValueError("limit must be a non-negative integer.")
 
         records = self._get_records()
+        airline_index = _PUBLIC_COLUMNS.index("Airline")
+        source_index = _PUBLIC_COLUMNS.index("Source")
+        destination_index = _PUBLIC_COLUMNS.index("Destination")
+        journey_date_index = _PUBLIC_COLUMNS.index("journey_date_parsed")
+        page_end = offset + limit
+        page_rows = []
+        total_records = 0
+        for row in records:
+            if airline is not None and row[airline_index] != airline:
+                continue
+            if source is not None and row[source_index] != source:
+                continue
+            if destination is not None and row[destination_index] != destination:
+                continue
+
+            journey_date = row[journey_date_index]
+            if journey_date_from is not None and (
+                journey_date is None or journey_date < journey_date_from
+            ):
+                continue
+            if journey_date_to is not None and (
+                journey_date is None or journey_date > journey_date_to
+            ):
+                continue
+
+            if offset <= total_records < page_end:
+                page_rows.append(row)
+            total_records += 1
+
         page = tuple(
             {column: value for column, value in zip(_PUBLIC_COLUMNS, row)}
-            for row in records[offset : offset + limit]
+            for row in page_rows
         )
-        return page, len(records)
+        return page, total_records
 
     def _get_records(self) -> tuple[tuple[object, ...], ...]:
         cache_key = (self._parquet_path, self._metadata_path)
