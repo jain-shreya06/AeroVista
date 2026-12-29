@@ -12,6 +12,8 @@ from app.modules.india_fares.data.discovery_repository import (
 )
 from app.schemas.common import PaginationMeta, PaginationRequest
 from app.schemas.india_fares import (
+    IndiaFareComparisonCriteria,
+    IndiaFareComparisonData,
     IndiaFareDiscoverySummary,
     IndiaFareObservation,
     IndiaFareObservationFilter,
@@ -35,6 +37,14 @@ class IndiaFareFilterValidationError(Exception):
         self.validation_error = validation_error
 
 
+class IndiaFareComparisonValidationError(Exception):
+    """Comparison criteria failed the India fare request schema validation."""
+
+    def __init__(self, validation_error: ValidationError) -> None:
+        super().__init__("India fare comparison criteria are invalid.")
+        self.validation_error = validation_error
+
+
 class IndiaFareIntelligenceService:
     """Read-only application operations for India Fare Intelligence."""
 
@@ -51,6 +61,35 @@ class IndiaFareIntelligenceService:
             self._metadata_path,
             dataset_id="india_fares",
             dataset_name="India fare",
+        )
+
+    def compare_fares(
+        self,
+        *,
+        source: str,
+        destination: str,
+        journey_date: date,
+        total_stops: int,
+    ) -> IndiaFareComparisonData:
+        try:
+            criteria = IndiaFareComparisonCriteria(
+                source=source,
+                destination=destination,
+                journey_date=journey_date,
+                total_stops=total_stops,
+            )
+        except ValidationError as error:
+            raise IndiaFareComparisonValidationError(error) from error
+
+        comparisons = self._discovery_repository.compare_fares(
+            source=criteria.source,
+            destination=criteria.destination,
+            journey_date=criteria.journey_date,
+            total_stops=criteria.total_stops,
+        )
+        return IndiaFareComparisonData(
+            criteria=criteria,
+            comparisons=comparisons,
         )
 
     def discover_flights(

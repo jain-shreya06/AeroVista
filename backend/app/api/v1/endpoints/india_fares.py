@@ -12,12 +12,14 @@ from app.schemas.common import (
     SuccessResponse,
 )
 from app.schemas.india_fares import (
+    IndiaFareComparisonResponse,
     IndiaFareDiscoveryMeta,
     IndiaFareDiscoveryResponse,
     IndiaFareSortField,
     IndiaFareSortOrder,
 )
 from app.services.india_fares import (
+    IndiaFareComparisonValidationError,
     IndiaFareFilterValidationError,
     IndiaFareIntelligenceService,
 )
@@ -50,6 +52,65 @@ def read_india_fare_metadata(
     ],
 ) -> SuccessResponse[dict[str, object]]:
     return SuccessResponse(data=service.get_dataset_metadata())
+
+
+@router.get(
+    "/compare",
+    response_model=IndiaFareComparisonResponse,
+    summary="Compare historical India fare observations",
+    description=(
+        "Groups recorded historical fare observations by exact airline label for "
+        "the requested source, destination, parsed journey date, and stop count. "
+        "The dataset does not identify a fare currency. Results are not live fare "
+        "availability, equivalent ticket offers, or airline recommendations."
+    ),
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "The processed flight comparison dataset is unavailable.",
+        },
+    },
+)
+def compare_india_fares(
+    service: Annotated[
+        IndiaFareIntelligenceService,
+        Depends(get_india_fare_service),
+    ],
+    source: str = Query(..., min_length=1, description="Exact source city label."),
+    destination: str = Query(
+        ...,
+        min_length=1,
+        description="Exact destination city label.",
+    ),
+    journey_date: date = Query(
+        ...,
+        description="Journey date in ISO format (YYYY-MM-DD).",
+    ),
+    total_stops: int = Query(
+        ...,
+        ge=0,
+        le=4,
+        description="Exact number of stops, from 0 through 4.",
+    ),
+) -> IndiaFareComparisonResponse:
+    try:
+        result = service.compare_fares(
+            source=source,
+            destination=destination,
+            journey_date=journey_date,
+            total_stops=total_stops,
+        )
+    except IndiaFareComparisonValidationError as error:
+        validation_errors = []
+        for detail in error.validation_error.errors():
+            location = detail.get("loc", ())
+            if not location:
+                location = ("query",)
+            else:
+                location = ("query", *location)
+            validation_errors.append({**detail, "loc": location})
+        raise RequestValidationError(validation_errors) from error
+    return IndiaFareComparisonResponse(data=result)
 
 
 @router.get(

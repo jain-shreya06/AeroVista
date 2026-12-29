@@ -4,11 +4,13 @@ import json
 import logging
 import re
 import threading
+from collections.abc import Iterator
 from datetime import date, datetime
 from numbers import Integral
 from pathlib import Path
 from typing import Any, ClassVar
 
+from app.modules.india_fares.comparison.calculator import group_airline_prices
 from app.shared.errors import IndiaFareDatasetUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -163,6 +165,46 @@ class IndiaFareDiscoveryRepository:
             if metadata_path is None
             else metadata_path.expanduser().resolve()
         )
+
+    def compare_fares(
+        self,
+        *,
+        source: str,
+        destination: str,
+        journey_date: date,
+        total_stops: int,
+    ) -> tuple[dict[str, object], ...]:
+        """Aggregate exact-cohort fare observations by original airline label."""
+        records = self._get_records()
+        airline_index = _PUBLIC_COLUMNS.index("Airline")
+        source_index = _PUBLIC_COLUMNS.index("Source")
+        destination_index = _PUBLIC_COLUMNS.index("Destination")
+        total_stops_index = _PUBLIC_COLUMNS.index("Total_Stops")
+        journey_date_index = _PUBLIC_COLUMNS.index("journey_date_parsed")
+        price_index = _PUBLIC_COLUMNS.index("Price")
+        stop_label = _STOP_COUNT_LABELS.get(total_stops)
+        if stop_label is None:
+            return ()
+
+        def matching_airline_prices() -> Iterator[tuple[object, object]]:
+            for row in records:
+                if row[source_index] != source:
+                    continue
+                if row[destination_index] != destination:
+                    continue
+                if row[total_stops_index] != stop_label:
+                    continue
+                if (
+                    _normalize_journey_date_sort_key(
+                        row[journey_date_index],
+                        pandas_nat=None,
+                    )
+                    != journey_date
+                ):
+                    continue
+                yield row[airline_index], row[price_index]
+
+        return group_airline_prices(matching_airline_prices())
 
     def read_page(
         self,

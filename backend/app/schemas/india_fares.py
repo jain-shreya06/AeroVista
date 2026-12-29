@@ -28,6 +28,7 @@ IndiaFareSortField = Literal[
     "destination",
 ]
 IndiaFareSortOrder = Literal["asc", "desc"]
+IndiaFareComparisonStopCount = Annotated[StrictInt, Field(ge=0, le=4)]
 
 
 class IndiaFareObservation(SchemaModel):
@@ -221,6 +222,48 @@ class IndiaFareObservationFilter(PaginationRequest):
         if value is not None and info.data.get("sort_by") is None:
             raise ValueError("sort_order requires sort_by.")
         return value
+
+
+class IndiaFareComparisonCriteria(SchemaModel):
+    """Exact travel criteria used to select a historical fare cohort."""
+
+    source: Annotated[StrictStr, Field(min_length=1)] = Field(
+        description="Exact source city label.",
+    )
+    destination: Annotated[StrictStr, Field(min_length=1)] = Field(
+        description="Exact destination city label.",
+    )
+    journey_date: date = Field(description="Parsed journey date to compare.")
+    total_stops: IndiaFareComparisonStopCount = Field(
+        description="Exact number of stops; supported values are 0 through 4.",
+    )
+
+
+class IndiaFareAirlineComparison(SchemaModel):
+    """Descriptive fare statistics for one exact airline label."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    airline: StrictStr = Field(description="Original airline label.")
+    observation_count: NonNegativeCount = Field(
+        description="Count of valid numeric fare observations, including duplicates."
+    )
+    price_min: StrictInt | None = Field(description="Minimum valid fare value.")
+    price_max: StrictInt | None = Field(description="Maximum valid fare value.")
+    price_mean: StrictFloat | None = Field(
+        description="Mean valid fare value, rounded to two decimal places."
+    )
+
+
+class IndiaFareComparisonData(SchemaModel):
+    """Request criteria and airline-level historical fare comparisons."""
+
+    criteria: IndiaFareComparisonCriteria
+    comparisons: list[IndiaFareAirlineComparison]
+
+
+class IndiaFareComparisonResponse(SuccessResponse[IndiaFareComparisonData]):
+    """Standard success envelope for India fare comparisons."""
 
 
 class IndiaFareDiscoverySummary(SchemaModel):
