@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from fractions import Fraction
 from math import isfinite
+from numbers import Integral
 
 from .distribution import _valid_price, calculate_fare_distribution
 from .intelligence import (
@@ -14,6 +15,13 @@ from .variability import (
     _calculate_descriptive_variability_for_valid_prices,
     _calculate_fare_variability_for_valid_prices,
 )
+
+
+class _UnsetObservationLimit:
+    pass
+
+
+_UNSET_OBSERVATION_LIMIT = _UnsetObservationLimit()
 
 
 def _finite_output(value: object) -> object:
@@ -114,6 +122,8 @@ def _calculate_scenario(
     outlier_reason: str | None,
     outlier_evidence: dict[str, object],
     variability_result: dict[str, object] | None,
+    selected_bin_index: int | None = None,
+    inspection_limit: int = 100,
 ) -> dict[str, object]:
     observation_count = len(prices)
     if scenario == "original":
@@ -156,6 +166,8 @@ def _calculate_scenario(
             source_observation_count=original_count,
             excluded_outlier_count=excluded_count,
             outlier_analysis_available=outlier_analysis_available,
+            selected_bin_index=selected_bin_index,
+            inspection_limit=inspection_limit,
         )
         if any(
             isinstance(bound, Fraction)
@@ -174,7 +186,13 @@ def _calculate_scenario(
             )
         else:
             range_result = _finite_output(range_result)
-    except (ArithmeticError, ValueError):
+    except (ArithmeticError, ValueError) as error:
+        if (
+            selected_bin_index is not None
+            and isinstance(error, ValueError)
+            and str(error) == "selected_bin_index does not identify a bin"
+        ):
+            raise
         range_result = _range_unavailable(
             prices,
             scenario=scenario,
@@ -224,8 +242,44 @@ def _calculate_scenario(
 
 def calculate_fare_scenarios(
     prices: Iterable[object],
+    *,
+    inspect_scenario: str | None = None,
+    inspect_bin: int | None = None,
+    observation_limit: int | _UnsetObservationLimit = (
+        _UNSET_OBSERVATION_LIMIT
+    ),
 ) -> dict[str, object]:
     """Compare original and original-fence outlier-excluded fare cohorts."""
+    inspection_requested = inspect_scenario is not None or inspect_bin is not None
+    if (inspect_scenario is None) != (inspect_bin is None):
+        raise ValueError("inspect_scenario and inspect_bin must be supplied together")
+    if inspect_scenario is not None:
+        if not isinstance(inspect_scenario, str):
+            raise TypeError("inspect_scenario must be a string")
+        if inspect_scenario not in ("original", "outlier_excluded"):
+            raise ValueError(
+                "inspect_scenario must be 'original' or 'outlier_excluded'"
+            )
+        if isinstance(inspect_bin, bool) or not isinstance(inspect_bin, Integral):
+            raise TypeError("inspect_bin must be an integer")
+        inspect_bin = int(inspect_bin)
+
+    if observation_limit is _UNSET_OBSERVATION_LIMIT:
+        effective_observation_limit = 25 if inspection_requested else 100
+    else:
+        if not inspection_requested:
+            raise ValueError("observation_limit requires inspection")
+        if isinstance(observation_limit, bool) or not isinstance(
+            observation_limit, Integral
+        ):
+            raise TypeError("observation_limit must be an integer")
+        effective_observation_limit = int(observation_limit)
+        if not 1 <= effective_observation_limit <= 100:
+            raise ValueError("observation_limit must be between 1 and 100")
+
+    if inspect_bin is not None and inspect_bin < 0:
+        raise ValueError("inspect_bin must be non-negative")
+
     original_prices: list[int] = []
     input_count = 0
     missing_count = 0
@@ -360,6 +414,10 @@ def calculate_fare_scenarios(
         outlier_reason=variability_reason,
         outlier_evidence=outlier_evidence,
         variability_result=original_scenario_variability,
+        selected_bin_index=(
+            inspect_bin if inspect_scenario == "original" else None
+        ),
+        inspection_limit=effective_observation_limit,
     )
     outlier_excluded_scenario = _calculate_scenario(
         excluded_prices,
@@ -373,6 +431,10 @@ def calculate_fare_scenarios(
         outlier_reason=variability_reason,
         outlier_evidence=outlier_evidence,
         variability_result=original_scenario_variability,
+        selected_bin_index=(
+            inspect_bin if inspect_scenario == "outlier_excluded" else None
+        ),
+        inspection_limit=effective_observation_limit,
     )
 
     return _finite_output(
