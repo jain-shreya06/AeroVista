@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from app.modules.india_fares.analytics.scenarios import calculate_fare_scenarios
 from app.modules.india_fares.data.discovery_repository import (
     IndiaFareDiscoveryRepository,
 )
@@ -27,6 +28,13 @@ _DEFAULT_METADATA_PATH = (
     / "india_fares"
     / "india_fares_metadata.json"
 )
+
+
+class _UnsetObservationLimit:
+    pass
+
+
+_UNSET_OBSERVATION_LIMIT = _UnsetObservationLimit()
 
 
 class IndiaFareFilterValidationError(Exception):
@@ -91,6 +99,62 @@ class IndiaFareIntelligenceService:
             criteria=criteria,
             comparisons=comparisons,
         )
+
+    def calculate_fare_intelligence(
+        self,
+        *,
+        airline: str | None = None,
+        source: str | None = None,
+        destination: str | None = None,
+        total_stops: int | None = None,
+        journey_date_from: date | None = None,
+        journey_date_to: date | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        duration_min: int | None = None,
+        duration_max: int | None = None,
+        inspect_scenario: str | None = None,
+        inspect_bin: int | None = None,
+        observation_limit: int | _UnsetObservationLimit = (
+            _UNSET_OBSERVATION_LIMIT
+        ),
+    ) -> dict[str, object]:
+        try:
+            filter_request = IndiaFareObservationFilter(
+                airline=airline,
+                source=source,
+                destination=destination,
+                total_stops=total_stops,
+                journey_date_from=journey_date_from,
+                journey_date_to=journey_date_to,
+                price_min=price_min,
+                price_max=price_max,
+                duration_min=duration_min,
+                duration_max=duration_max,
+            )
+        except ValidationError as error:
+            raise IndiaFareFilterValidationError(error) from error
+
+        cohort = self._discovery_repository.read_filtered_cohort(
+            airline=filter_request.airline,
+            source=filter_request.source,
+            destination=filter_request.destination,
+            total_stops=filter_request.total_stops,
+            journey_date_from=filter_request.journey_date_from,
+            journey_date_to=filter_request.journey_date_to,
+            price_min=filter_request.price_min,
+            price_max=filter_request.price_max,
+            duration_min=filter_request.duration_min,
+            duration_max=filter_request.duration_max,
+        )
+        prices = (observation["Price"] for observation in cohort)
+        inspection_options: dict[str, object] = {
+            "inspect_scenario": inspect_scenario,
+            "inspect_bin": inspect_bin,
+        }
+        if observation_limit is not _UNSET_OBSERVATION_LIMIT:
+            inspection_options["observation_limit"] = observation_limit
+        return calculate_fare_scenarios(prices, **inspection_options)
 
     def discover_flights(
         self,
