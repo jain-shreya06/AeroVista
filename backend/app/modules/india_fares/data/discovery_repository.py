@@ -206,11 +206,10 @@ class IndiaFareDiscoveryRepository:
 
         return group_airline_prices(matching_airline_prices())
 
-    def read_page(
+    def _iter_matching_rows(
         self,
+        records: tuple[tuple[object, ...], ...],
         *,
-        offset: int,
-        limit: int,
         airline: str | None = None,
         source: str | None = None,
         destination: str | None = None,
@@ -221,26 +220,7 @@ class IndiaFareDiscoveryRepository:
         price_max: int | None = None,
         duration_min: int | None = None,
         duration_max: int | None = None,
-        sort_by: str | None = None,
-        sort_order: str | None = None,
-    ) -> tuple[
-        tuple[dict[str, object], ...],
-        int,
-        dict[str, int | float | None],
-    ]:
-        """Return a page, total count, and summary for matching observations."""
-        if type(offset) is not int or offset < 0:
-            raise ValueError("offset must be a non-negative integer.")
-        if type(limit) is not int or limit < 0:
-            raise ValueError("limit must be a non-negative integer.")
-        if sort_order is not None and sort_by is None:
-            raise ValueError("sort_order requires sort_by.")
-        if sort_by is not None and sort_by not in _SORT_COLUMN_NAMES:
-            raise ValueError("sort_by is not a supported field.")
-        if sort_order not in {None, "asc", "desc"}:
-            raise ValueError("sort_order must be 'asc' or 'desc'.")
-
-        records = self._get_records()
+    ) -> Iterator[tuple[object, ...]]:
         airline_index = _PUBLIC_COLUMNS.index("Airline")
         source_index = _PUBLIC_COLUMNS.index("Source")
         destination_index = _PUBLIC_COLUMNS.index("Destination")
@@ -253,24 +233,7 @@ class IndiaFareDiscoveryRepository:
             if total_stops is not None
             else None
         )
-        sort_index = (
-            _PUBLIC_COLUMNS.index(_SORT_COLUMN_NAMES[sort_by])
-            if sort_by is not None
-            else None
-        )
-        descending = sort_order == "desc"
-        page_end = offset + limit
-        page_rows = []
-        matching_rows = [] if sort_by is not None else None
-        total_records = 0
-        price_minimum = None
-        price_maximum = None
-        price_total = 0
-        price_count = 0
-        duration_minimum = None
-        duration_maximum = None
-        duration_total = 0
-        duration_count = 0
+
         for row in records:
             if airline is not None and row[airline_index] != airline:
                 continue
@@ -311,6 +274,79 @@ class IndiaFareDiscoveryRepository:
                 if duration_max is not None and duration > duration_max:
                     continue
 
+            yield row
+
+    def read_page(
+        self,
+        *,
+        offset: int,
+        limit: int,
+        airline: str | None = None,
+        source: str | None = None,
+        destination: str | None = None,
+        total_stops: int | None = None,
+        journey_date_from: date | None = None,
+        journey_date_to: date | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        duration_min: int | None = None,
+        duration_max: int | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[
+        tuple[dict[str, object], ...],
+        int,
+        dict[str, int | float | None],
+    ]:
+        """Return a page, total count, and summary for matching observations."""
+        if type(offset) is not int or offset < 0:
+            raise ValueError("offset must be a non-negative integer.")
+        if type(limit) is not int or limit < 0:
+            raise ValueError("limit must be a non-negative integer.")
+        if sort_order is not None and sort_by is None:
+            raise ValueError("sort_order requires sort_by.")
+        if sort_by is not None and sort_by not in _SORT_COLUMN_NAMES:
+            raise ValueError("sort_by is not a supported field.")
+        if sort_order not in {None, "asc", "desc"}:
+            raise ValueError("sort_order must be 'asc' or 'desc'.")
+
+        records = self._get_records()
+        price_index = _PUBLIC_COLUMNS.index("Price")
+        duration_index = _PUBLIC_COLUMNS.index("duration_minutes")
+        sort_index = (
+            _PUBLIC_COLUMNS.index(_SORT_COLUMN_NAMES[sort_by])
+            if sort_by is not None
+            else None
+        )
+        descending = sort_order == "desc"
+        page_end = offset + limit
+        page_rows = []
+        matching_rows = [] if sort_by is not None else None
+        total_records = 0
+        price_minimum = None
+        price_maximum = None
+        price_total = 0
+        price_count = 0
+        duration_minimum = None
+        duration_maximum = None
+        duration_total = 0
+        duration_count = 0
+        matching_row_iterator = self._iter_matching_rows(
+            records,
+            airline=airline,
+            source=source,
+            destination=destination,
+            total_stops=total_stops,
+            journey_date_from=journey_date_from,
+            journey_date_to=journey_date_to,
+            price_min=price_min,
+            price_max=price_max,
+            duration_min=duration_min,
+            duration_max=duration_max,
+        )
+        for row in matching_row_iterator:
+            price = row[price_index]
+            duration = row[duration_index]
             if not isinstance(price, bool) and isinstance(price, Integral):
                 price_value = int(price)
                 price_minimum = (
@@ -408,6 +444,38 @@ class IndiaFareDiscoveryRepository:
             for row in page_rows
         )
         return page, total_records, summary
+
+    def read_filtered_cohort(
+        self,
+        *,
+        airline: str | None = None,
+        source: str | None = None,
+        destination: str | None = None,
+        total_stops: int | None = None,
+        journey_date_from: date | None = None,
+        journey_date_to: date | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        duration_min: int | None = None,
+        duration_max: int | None = None,
+    ) -> tuple[dict[str, object], ...]:
+        matching_rows = self._iter_matching_rows(
+            self._get_records(),
+            airline=airline,
+            source=source,
+            destination=destination,
+            total_stops=total_stops,
+            journey_date_from=journey_date_from,
+            journey_date_to=journey_date_to,
+            price_min=price_min,
+            price_max=price_max,
+            duration_min=duration_min,
+            duration_max=duration_max,
+        )
+        return tuple(
+            {column: value for column, value in zip(_PUBLIC_COLUMNS, row)}
+            for row in matching_rows
+        )
 
     def _get_records(self) -> tuple[tuple[object, ...], ...]:
         cache_key = (self._parquet_path, self._metadata_path)
