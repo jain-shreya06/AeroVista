@@ -78,35 +78,19 @@ def _unavailability_message(reason: str) -> str:
     return messages.get(reason, "the required calculation is unavailable")
 
 
-def calculate_fare_intelligence(
-    prices: Iterable[object],
+def _calculate_fare_intelligence_for_valid_prices(
+    valid_prices: list[int],
+    *,
+    input_count: int,
+    missing_count: int,
+    invalid_count: int,
+    variability_result: dict[str, object] | None,
+    canonical_outlier_evidence: dict[str, object] | None = None,
+    outlier_scope: str = "input_cohort",
 ) -> dict[str, object]:
-    """Summarize fare evidence using deterministic descriptive calculations."""
-    valid_prices: list[int] = []
-    input_count = 0
-    missing_count = 0
-    invalid_count = 0
-
-    for value in prices:
-        input_count += 1
-        price = _valid_price(value)
-        if price is None:
-            if value is None:
-                missing_count += 1
-            else:
-                invalid_count += 1
-        else:
-            valid_prices.append(price)
-
+    """Calculate intelligence for a prepared cohort and supplied metrics."""
     valid_count = len(valid_prices)
     excluded_count = missing_count + invalid_count
-
-    try:
-        variability_result: dict[str, object] | None = calculate_fare_variability(
-            valid_prices
-        )
-    except (ArithmeticError, ValueError):
-        variability_result = None
 
     no_data_reason = "no_valid_observations" if valid_count == 0 else None
     calculation_reason = "calculation_error" if variability_result is None else None
@@ -123,37 +107,78 @@ def calculate_fare_intelligence(
     high_outlier_percentage: float | None = None
     total_outlier_percentage: float | None = None
 
-    if valid_count > 0 and valid_count < 20:
+    outlier_source_count = valid_count
+    outlier_variability_result = variability_result
+    if canonical_outlier_evidence is not None:
+        canonical_count = _nonnegative_integer(
+            canonical_outlier_evidence.get("valid_observation_count")
+        )
+        if canonical_count is not None:
+            outlier_source_count = canonical_count
+        outlier_variability_result = {
+            "outlier_analysis_available": canonical_outlier_evidence.get(
+                "available"
+            ),
+            "outlier_lower_fence": canonical_outlier_evidence.get(
+                "lower_fence"
+            ),
+            "outlier_upper_fence": canonical_outlier_evidence.get(
+                "upper_fence"
+            ),
+            "low_outlier_count": canonical_outlier_evidence.get("low_count"),
+            "high_outlier_count": canonical_outlier_evidence.get("high_count"),
+            "total_outlier_count": canonical_outlier_evidence.get(
+                "total_count"
+            ),
+            "low_outlier_percentage": canonical_outlier_evidence.get(
+                "low_percentage"
+            ),
+            "high_outlier_percentage": canonical_outlier_evidence.get(
+                "high_percentage"
+            ),
+            "total_outlier_percentage": canonical_outlier_evidence.get(
+                "total_percentage"
+            ),
+        }
+
+    if canonical_outlier_evidence is not None and canonical_outlier_evidence.get(
+        "available"
+    ) is not True:
+        outlier_reason = canonical_outlier_evidence.get(
+            "unavailability_reason"
+        )
+    elif outlier_source_count > 0 and outlier_source_count < 20:
         outlier_reason = "insufficient_sample_size"
-    elif valid_count >= 20:
+    elif outlier_source_count >= 20:
         outlier_reason = calculation_reason or "calculation_error"
         if (
-            variability_result is not None
-            and variability_result.get("outlier_analysis_available") is True
+            outlier_variability_result is not None
+            and outlier_variability_result.get("outlier_analysis_available")
+            is True
         ):
             lower_fence = _finite_number(
-                variability_result.get("outlier_lower_fence")
+                outlier_variability_result.get("outlier_lower_fence")
             )
             upper_fence = _finite_number(
-                variability_result.get("outlier_upper_fence")
+                outlier_variability_result.get("outlier_upper_fence")
             )
             low_count = _nonnegative_integer(
-                variability_result.get("low_outlier_count")
+                outlier_variability_result.get("low_outlier_count")
             )
             high_count = _nonnegative_integer(
-                variability_result.get("high_outlier_count")
+                outlier_variability_result.get("high_outlier_count")
             )
             total_count = _nonnegative_integer(
-                variability_result.get("total_outlier_count")
+                outlier_variability_result.get("total_outlier_count")
             )
             low_percentage = _finite_number(
-                variability_result.get("low_outlier_percentage")
+                outlier_variability_result.get("low_outlier_percentage")
             )
             high_percentage = _finite_number(
-                variability_result.get("high_outlier_percentage")
+                outlier_variability_result.get("high_outlier_percentage")
             )
             total_percentage = _finite_number(
-                variability_result.get("total_outlier_percentage")
+                outlier_variability_result.get("total_outlier_percentage")
             )
             if (
                 lower_fence is not None
@@ -162,7 +187,7 @@ def calculate_fare_intelligence(
                 and low_count is not None
                 and high_count is not None
                 and total_count == low_count + high_count
-                and total_count <= valid_count
+                and total_count <= outlier_source_count
                 and low_percentage is not None
                 and high_percentage is not None
                 and total_percentage is not None
@@ -170,16 +195,26 @@ def calculate_fare_intelligence(
                 and 0 <= high_percentage <= 100
                 and 0 <= total_percentage <= 100
             ):
-                outlier_available = True
-                outlier_reason = None
-                outlier_lower_fence = lower_fence
-                outlier_upper_fence = upper_fence
-                low_outlier_count = low_count
-                high_outlier_count = high_count
-                total_outlier_count = total_count
-                low_outlier_percentage = float(low_percentage)
-                high_outlier_percentage = float(high_percentage)
-                total_outlier_percentage = float(total_percentage)
+                if canonical_outlier_evidence is not None and (
+                    low_percentage
+                    != 100.0 * low_count / outlier_source_count
+                    or high_percentage
+                    != 100.0 * high_count / outlier_source_count
+                    or total_percentage
+                    != 100.0 * total_count / outlier_source_count
+                ):
+                    outlier_reason = "calculation_error"
+                else:
+                    outlier_available = True
+                    outlier_reason = None
+                    outlier_lower_fence = lower_fence
+                    outlier_upper_fence = upper_fence
+                    low_outlier_count = low_count
+                    high_outlier_count = high_count
+                    total_outlier_count = total_count
+                    low_outlier_percentage = float(low_percentage)
+                    high_outlier_percentage = float(high_percentage)
+                    total_outlier_percentage = float(total_percentage)
 
     mean = (
         _finite_number(variability_result.get("price_mean"))
@@ -311,6 +346,8 @@ def calculate_fare_intelligence(
         "outliers": {
             "available": outlier_available,
             "unavailability_reason": outlier_reason,
+            "scope": outlier_scope,
+            "valid_observation_count": outlier_source_count,
             "rule": "Tukey 1.5 × IQR",
             "lower_fence": outlier_lower_fence,
             "upper_fence": outlier_upper_fence,
@@ -402,17 +439,24 @@ def calculate_fare_intelligence(
     if outlier_available:
         outlier_status = "finding"
         if total_outlier_count:
+            outlier_population = (
+                "the original cohort"
+                if outlier_scope == "original_cohort"
+                else "the input cohort"
+            )
             outlier_message = (
                 "The Tukey 1.5 × IQR rule identified "
                 f"{total_outlier_count} outlier observation(s) "
-                f"({_format_number(total_outlier_percentage)}% of valid fares)."
+                f"({_format_number(total_outlier_percentage)}% of valid fares "
+                f"in {outlier_population})."
             )
         else:
             outlier_message = (
                 "No outliers were detected by the Tukey 1.5 × IQR rule."
             )
         outlier_evidence: dict[str, int | float | str | None] = {
-            "valid_observation_count": valid_count,
+            "valid_observation_count": outlier_source_count,
+            "scope": outlier_scope,
             "rule": "Tukey 1.5 × IQR",
             "lower_fence": outlier_lower_fence,
             "upper_fence": outlier_upper_fence,
@@ -430,7 +474,8 @@ def calculate_fare_intelligence(
             f"{_unavailability_message(outlier_reason or 'calculation_error')}."
         )
         outlier_evidence = {
-            "valid_observation_count": valid_count,
+            "valid_observation_count": outlier_source_count,
+            "scope": outlier_scope,
             "reason": outlier_reason or "calculation_error",
             "rule": "Tukey 1.5 × IQR",
         }
@@ -593,3 +638,39 @@ def calculate_fare_intelligence(
         "metrics": metrics,
         "insights": insights,
     }
+
+
+def calculate_fare_intelligence(
+    prices: Iterable[object],
+) -> dict[str, object]:
+    """Summarize fare evidence using deterministic descriptive calculations."""
+    valid_prices: list[int] = []
+    input_count = 0
+    missing_count = 0
+    invalid_count = 0
+
+    for value in prices:
+        input_count += 1
+        price = _valid_price(value)
+        if price is None:
+            if value is None:
+                missing_count += 1
+            else:
+                invalid_count += 1
+        else:
+            valid_prices.append(price)
+
+    try:
+        variability_result: dict[str, object] | None = calculate_fare_variability(
+            valid_prices
+        )
+    except (ArithmeticError, ValueError):
+        variability_result = None
+
+    return _calculate_fare_intelligence_for_valid_prices(
+        valid_prices,
+        input_count=input_count,
+        missing_count=missing_count,
+        invalid_count=invalid_count,
+        variability_result=variability_result,
+    )

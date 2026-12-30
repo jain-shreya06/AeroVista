@@ -7,17 +7,10 @@ from math import ceil, cbrt, isfinite, log2
 from numbers import Integral
 
 from .distribution import _valid_price
-from .variability import calculate_fare_variability
-
-
-def _exact_percentile(prices: list[int], percentile: int) -> Fraction:
-    lower_index, remainder = divmod((len(prices) - 1) * percentile, 100)
-    lower = prices[lower_index]
-    if remainder == 0:
-        return Fraction(lower)
-
-    upper = prices[lower_index + 1]
-    return Fraction(lower * 100 + (upper - lower) * remainder, 100)
+from .variability import (
+    _calculate_fare_variability_for_valid_prices,
+    _exact_type_7_percentile,
+)
 
 
 def _sturges_bin_count(observation_count: int) -> int:
@@ -30,8 +23,8 @@ def _freedman_diaconis_bin_count(
     observation_count = len(prices)
     sorted_prices = sorted(prices)
     interquartile_range = (
-        _exact_percentile(sorted_prices, 75)
-        - _exact_percentile(sorted_prices, 25)
+        _exact_type_7_percentile(sorted_prices, 75)
+        - _exact_type_7_percentile(sorted_prices, 25)
     )
     if interquartile_range <= 0:
         return None
@@ -99,81 +92,17 @@ def _display_boundaries(
     ]
 
 
-def calculate_fare_range_explorer(
-    prices: Iterable[object],
+def _calculate_fare_range_explorer_for_valid_prices(
+    cohort: list[int],
     *,
     scenario: str = "original",
+    source_observation_count: int,
+    excluded_outlier_count: int,
+    outlier_analysis_available: bool,
     selected_bin_index: int | None = None,
     inspection_limit: int = 100,
 ) -> dict[str, object]:
-    """Build a deterministic histogram for valid integer fares."""
-    if not isinstance(scenario, str):
-        raise TypeError("scenario must be a string")
-    if scenario not in ("original", "outlier_excluded"):
-        raise ValueError("scenario must be 'original' or 'outlier_excluded'")
-
-    if selected_bin_index is not None:
-        if isinstance(selected_bin_index, bool) or not isinstance(
-            selected_bin_index, Integral
-        ):
-            raise TypeError("selected_bin_index must be an integer or None")
-        selected_bin_index = int(selected_bin_index)
-        if selected_bin_index < 0:
-            raise ValueError("selected_bin_index must be non-negative")
-
-    if isinstance(inspection_limit, bool) or not isinstance(
-        inspection_limit, Integral
-    ):
-        raise TypeError("inspection_limit must be an integer")
-    inspection_limit = int(inspection_limit)
-    if inspection_limit < 0:
-        raise ValueError("inspection_limit must be non-negative")
-
-    valid_prices = [
-        price
-        for value in prices
-        if (price := _valid_price(value)) is not None
-    ]
-
-    try:
-        variability = calculate_fare_variability(valid_prices)
-    except (ArithmeticError, ValueError):
-        variability = {"outlier_analysis_available": False}
-
-    outlier_analysis_available = (
-        len(valid_prices) >= 20
-        and variability.get("outlier_analysis_available") is True
-    )
-    outlier_excluded_prices = valid_prices
-    if outlier_analysis_available:
-        lower_fence = variability.get("outlier_lower_fence")
-        upper_fence = variability.get("outlier_upper_fence")
-        fences_are_finite = all(
-            isinstance(fence, (int, float))
-            and not isinstance(fence, bool)
-            and (not isinstance(fence, float) or isfinite(fence))
-            for fence in (lower_fence, upper_fence)
-        )
-        if (
-            fences_are_finite
-            and lower_fence <= upper_fence
-        ):
-            outlier_excluded_prices = [
-                price
-                for price in valid_prices
-                if lower_fence <= price <= upper_fence
-            ]
-        else:
-            outlier_analysis_available = False
-
-    excluded_outlier_count = (
-        len(valid_prices) - len(outlier_excluded_prices)
-        if outlier_analysis_available
-        else 0
-    )
-    cohort = (
-        valid_prices if scenario == "original" else outlier_excluded_prices
-    )
+    """Build a deterministic histogram for an already prepared cohort."""
     observation_count = len(cohort)
 
     if observation_count == 0:
@@ -181,7 +110,7 @@ def calculate_fare_range_explorer(
             raise ValueError("selected_bin_index does not identify a bin")
         return {
             "scenario": scenario,
-            "source_observation_count": len(valid_prices),
+            "source_observation_count": source_observation_count,
             "observation_count": 0,
             "excluded_outlier_count": excluded_outlier_count,
             "outlier_analysis_available": outlier_analysis_available,
@@ -271,7 +200,7 @@ def calculate_fare_range_explorer(
 
     return {
         "scenario": scenario,
-        "source_observation_count": len(valid_prices),
+        "source_observation_count": source_observation_count,
         "observation_count": observation_count,
         "excluded_outlier_count": excluded_outlier_count,
         "outlier_analysis_available": outlier_analysis_available,
@@ -284,3 +213,87 @@ def calculate_fare_range_explorer(
         "bins": bins,
         "inspection": inspection,
     }
+
+
+def calculate_fare_range_explorer(
+    prices: Iterable[object],
+    *,
+    scenario: str = "original",
+    selected_bin_index: int | None = None,
+    inspection_limit: int = 100,
+) -> dict[str, object]:
+    """Build a deterministic histogram for valid integer fares."""
+    if not isinstance(scenario, str):
+        raise TypeError("scenario must be a string")
+    if scenario not in ("original", "outlier_excluded"):
+        raise ValueError("scenario must be 'original' or 'outlier_excluded'")
+
+    if selected_bin_index is not None:
+        if isinstance(selected_bin_index, bool) or not isinstance(
+            selected_bin_index, Integral
+        ):
+            raise TypeError("selected_bin_index must be an integer or None")
+        selected_bin_index = int(selected_bin_index)
+        if selected_bin_index < 0:
+            raise ValueError("selected_bin_index must be non-negative")
+
+    if isinstance(inspection_limit, bool) or not isinstance(
+        inspection_limit, Integral
+    ):
+        raise TypeError("inspection_limit must be an integer")
+    inspection_limit = int(inspection_limit)
+    if inspection_limit < 0:
+        raise ValueError("inspection_limit must be non-negative")
+
+    valid_prices = [
+        price
+        for value in prices
+        if (price := _valid_price(value)) is not None
+    ]
+    try:
+        variability, exact_tukey = _calculate_fare_variability_for_valid_prices(
+            valid_prices
+        )
+    except (ArithmeticError, ValueError):
+        variability = {"outlier_analysis_available": False}
+        exact_tukey = {"available": False}
+
+    analysis_available = (
+        len(valid_prices) >= 20
+        and variability.get("outlier_analysis_available") is True
+        and exact_tukey.get("available") is True
+    )
+    outlier_excluded_prices = valid_prices
+    if analysis_available:
+        lower_fence = exact_tukey.get("lower_fence")
+        upper_fence = exact_tukey.get("upper_fence")
+        if (
+            isinstance(lower_fence, Fraction)
+            and isinstance(upper_fence, Fraction)
+            and lower_fence <= upper_fence
+        ):
+            outlier_excluded_prices = [
+                price
+                for price in valid_prices
+                if lower_fence <= price <= upper_fence
+            ]
+        else:
+            analysis_available = False
+
+    excluded_outlier_count = (
+        len(valid_prices) - len(outlier_excluded_prices)
+        if analysis_available
+        else 0
+    )
+    cohort = (
+        valid_prices if scenario == "original" else outlier_excluded_prices
+    )
+    return _calculate_fare_range_explorer_for_valid_prices(
+        cohort,
+        scenario=scenario,
+        source_observation_count=len(valid_prices),
+        excluded_outlier_count=excluded_outlier_count,
+        outlier_analysis_available=analysis_available,
+        selected_bin_index=selected_bin_index,
+        inspection_limit=inspection_limit,
+    )
