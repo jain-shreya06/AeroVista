@@ -7,6 +7,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from app.modules.india_fares.analytics.range_explorer import (
+    InvalidSelectedBinError,
+)
 from app.modules.india_fares.analytics.scenarios import calculate_fare_scenarios
 from app.modules.india_fares.data.discovery_repository import (
     IndiaFareDiscoveryRepository,
@@ -51,6 +54,15 @@ class IndiaFareComparisonValidationError(Exception):
     def __init__(self, validation_error: ValidationError) -> None:
         super().__init__("India fare comparison criteria are invalid.")
         self.validation_error = validation_error
+
+
+class IndiaFareIntelligenceValidationError(Exception):
+    """An intelligence inspection value is invalid for its calculated cohort."""
+
+    def __init__(self, *, field: str, value: object) -> None:
+        super().__init__("The selected histogram bin does not identify a bin.")
+        self.field = field
+        self.value = value
 
 
 class IndiaFareIntelligenceService:
@@ -154,7 +166,13 @@ class IndiaFareIntelligenceService:
         }
         if observation_limit is not _UNSET_OBSERVATION_LIMIT:
             inspection_options["observation_limit"] = observation_limit
-        return calculate_fare_scenarios(prices, **inspection_options)
+        try:
+            return calculate_fare_scenarios(prices, **inspection_options)
+        except InvalidSelectedBinError as error:
+            raise IndiaFareIntelligenceValidationError(
+                field="inspect_bin",
+                value=inspect_bin,
+            ) from error
 
     def discover_flights(
         self,

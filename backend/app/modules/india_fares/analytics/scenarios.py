@@ -10,7 +10,10 @@ from .intelligence import (
     _calculate_fare_intelligence_for_valid_prices,
     _classify_evidence_quality,
 )
-from .range_explorer import _calculate_fare_range_explorer_for_valid_prices
+from .range_explorer import (
+    InvalidSelectedBinError,
+    _calculate_fare_range_explorer_for_valid_prices,
+)
 from .variability import (
     _calculate_descriptive_variability_for_valid_prices,
     _calculate_fare_variability_for_valid_prices,
@@ -186,13 +189,9 @@ def _calculate_scenario(
             )
         else:
             range_result = _finite_output(range_result)
-    except (ArithmeticError, ValueError) as error:
-        if (
-            selected_bin_index is not None
-            and isinstance(error, ValueError)
-            and str(error) == "selected_bin_index does not identify a bin"
-        ):
-            raise
+    except InvalidSelectedBinError:
+        raise
+    except (ArithmeticError, ValueError):
         range_result = _range_unavailable(
             prices,
             scenario=scenario,

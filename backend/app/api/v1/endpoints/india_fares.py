@@ -1,8 +1,9 @@
 from datetime import date
-from typing import Annotated, get_args
+from typing import Annotated, Literal, get_args
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from app.api.v1.dependencies import get_india_fare_service
 from app.schemas.common import (
@@ -15,12 +16,15 @@ from app.schemas.india_fares import (
     IndiaFareComparisonResponse,
     IndiaFareDiscoveryMeta,
     IndiaFareDiscoveryResponse,
+    IndiaFareIntelligenceRequest,
+    IndiaFareIntelligenceResponse,
     IndiaFareSortField,
     IndiaFareSortOrder,
 )
 from app.services.india_fares import (
     IndiaFareComparisonValidationError,
     IndiaFareFilterValidationError,
+    IndiaFareIntelligenceValidationError,
     IndiaFareIntelligenceService,
 )
 
@@ -28,6 +32,82 @@ router = APIRouter(
     prefix="/india-fares",
     tags=["India Fare Intelligence"],
 )
+
+_INDIA_FARE_INTELLIGENCE_QUERY_KEYS = frozenset(
+    {
+        "airline",
+        "source",
+        "destination",
+        "total_stops",
+        "journey_date_from",
+        "journey_date_to",
+        "price_min",
+        "price_max",
+        "duration_min",
+        "duration_max",
+        "inspect_scenario",
+        "inspect_bin",
+        "observation_limit",
+    }
+)
+
+
+def _intelligence_validation_location(
+    message: str,
+    values: dict[str, object],
+) -> tuple[str, ...]:
+    if "journey_date_from" in message:
+        return ("query", "journey_date_from")
+    if "price_min" in message:
+        return ("query", "price_min")
+    if "duration_min" in message:
+        return ("query", "duration_min")
+    if "observation_limit" in message:
+        return ("query", "observation_limit")
+    if "inspect_scenario and inspect_bin" in message:
+        field = (
+            "inspect_scenario"
+            if values.get("inspect_scenario") is None
+            else "inspect_bin"
+        )
+        return ("query", field)
+    return ("query",)
+
+
+def _intelligence_validation_errors(
+    error: ValidationError,
+    values: dict[str, object],
+) -> list[dict[str, object]]:
+    validation_errors = []
+    for detail in error.errors():
+        location = detail.get("loc", ())
+        if location:
+            location = ("query", *location)
+        else:
+            location = _intelligence_validation_location(
+                str(detail.get("msg", "")),
+                values,
+            )
+        validation_errors.append({**detail, "loc": location})
+    return validation_errors
+
+
+def _reject_unknown_intelligence_query_keys(request: Request) -> None:
+    unexpected_keys = (
+        request.query_params.keys() - _INDIA_FARE_INTELLIGENCE_QUERY_KEYS
+    )
+    if unexpected_keys:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", key),
+                    "type": "extra_forbidden",
+                    "msg": "Extra inputs are not permitted.",
+                    "input": request.query_params.get(key),
+                }
+                for key in sorted(unexpected_keys)
+            ]
+        )
 
 
 @router.get(
@@ -111,6 +191,96 @@ def compare_india_fares(
             validation_errors.append({**detail, "loc": location})
         raise RequestValidationError(validation_errors) from error
     return IndiaFareComparisonResponse(data=result)
+
+
+@router.get(
+    "/intelligence",
+    response_model=IndiaFareIntelligenceResponse,
+    summary="Analyze historical India fare observations",
+    description=(
+        "Returns fare intelligence for the historical observations matching the "
+        "approved discovery filters. Optional histogram inspection is limited "
+        "to a selected scenario and bin; results are not live fare availability."
+    ),
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "The processed flight intelligence dataset is unavailable.",
+        },
+    },
+)
+def read_india_fare_intelligence(
+    _: Annotated[None, Depends(_reject_unknown_intelligence_query_keys)],
+    service: Annotated[
+        IndiaFareIntelligenceService,
+        Depends(get_india_fare_service),
+    ],
+    airline: str | None = Query(default=None, description="Exact airline label."),
+    source: str | None = Query(default=None, description="Exact source label."),
+    destination: str | None = Query(
+        default=None,
+        description="Exact destination label.",
+    ),
+    total_stops: int | None = Query(default=None, ge=0),
+    journey_date_from: date | None = Query(default=None),
+    journey_date_to: date | None = Query(default=None),
+    price_min: int | None = Query(default=None, ge=0),
+    price_max: int | None = Query(default=None, ge=0),
+    duration_min: int | None = Query(default=None, ge=0),
+    duration_max: int | None = Query(default=None, ge=0),
+    inspect_scenario: Literal["original", "outlier_excluded"] | None = Query(
+        default=None,
+    ),
+    inspect_bin: int | None = Query(default=None, ge=0),
+    observation_limit: int | None = Query(default=None, ge=1, le=100),
+) -> IndiaFareIntelligenceResponse:
+    query_values = {
+        "airline": airline,
+        "source": source,
+        "destination": destination,
+        "total_stops": total_stops,
+        "journey_date_from": journey_date_from,
+        "journey_date_to": journey_date_to,
+        "price_min": price_min,
+        "price_max": price_max,
+        "duration_min": duration_min,
+        "duration_max": duration_max,
+        "inspect_scenario": inspect_scenario,
+        "inspect_bin": inspect_bin,
+        "observation_limit": observation_limit,
+    }
+    query_values = {
+        key: value for key, value in query_values.items() if value is not None
+    }
+    try:
+        validated_query = IndiaFareIntelligenceRequest(**query_values)
+    except ValidationError as error:
+        raise RequestValidationError(
+            _intelligence_validation_errors(error, query_values)
+        ) from error
+
+    service_arguments = validated_query.model_dump(exclude={"observation_limit"})
+    if "observation_limit" in validated_query.model_fields_set:
+        service_arguments["observation_limit"] = validated_query.observation_limit
+
+    try:
+        result = service.calculate_fare_intelligence(**service_arguments)
+    except IndiaFareFilterValidationError as error:
+        raise RequestValidationError(
+            _intelligence_validation_errors(error.validation_error, query_values)
+        ) from error
+    except IndiaFareIntelligenceValidationError as error:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", "inspect_bin"),
+                    "type": "value_error",
+                    "msg": str(error),
+                    "input": error.value,
+                }
+            ]
+        ) from error
+    return IndiaFareIntelligenceResponse(data=result)
 
 
 @router.get(

@@ -13,6 +13,10 @@ from .variability import (
 )
 
 
+class InvalidSelectedBinError(ValueError):
+    """The selected histogram bin does not exist in the requested cohort."""
+
+
 def _sturges_bin_count(observation_count: int) -> int:
     return min(50, max(1, ceil(log2(observation_count) + 1)))
 
@@ -107,7 +111,9 @@ def _calculate_fare_range_explorer_for_valid_prices(
 
     if observation_count == 0:
         if selected_bin_index is not None:
-            raise ValueError("selected_bin_index does not identify a bin")
+            raise InvalidSelectedBinError(
+                "selected_bin_index does not identify a bin"
+            )
         return {
             "scenario": scenario,
             "source_observation_count": source_observation_count,
@@ -189,7 +195,9 @@ def _calculate_fare_range_explorer_for_valid_prices(
     inspection = None
     if selected_bin_index is not None:
         if selected_bin_index >= bin_count:
-            raise ValueError("selected_bin_index does not identify a bin")
+            raise InvalidSelectedBinError(
+                "selected_bin_index does not identify a bin"
+            )
         observations = sorted(-price for price in inspection_heap)
         inspection = {
             "bin_index": selected_bin_index,
