@@ -12,6 +12,7 @@ from pydantic import (
     StrictStr,
     ValidationInfo,
     field_validator,
+    model_validator,
 )
 
 from .common import PaginationMeta, PaginationRequest, SchemaModel, SuccessResponse
@@ -373,3 +374,509 @@ class IndiaFareDataQualitySummary(SchemaModel):
     processed_record_count: NonNegativeCount
     original_missing_value_counts: IndiaFareOriginalMissingCounts
     quality_flag_counts: IndiaFareQualityFlagCounts
+
+
+FareNumber = StrictInt | StrictFloat
+FareNumberOrNone = FareNumber | None
+FareOutlierReason = Literal[
+    "no_valid_observations",
+    "insufficient_sample_size",
+    "calculation_error",
+]
+FareEvidenceCategory = Literal[
+    "No data",
+    "Insufficient",
+    "Very limited",
+    "Limited",
+    "Exploratory",
+    "Moderate",
+    "Stronger evidence",
+]
+
+
+class IndiaFareIntelligenceRequest(SchemaModel):
+    """Exact filters and optional bounded histogram inspection controls."""
+
+    airline: StrictStr | None = None
+    source: StrictStr | None = None
+    destination: StrictStr | None = None
+    total_stops: NonNegativeCount | None = None
+    journey_date_from: date | None = None
+    journey_date_to: date | None = None
+    price_min: Annotated[StrictInt, Field(ge=0)] | None = None
+    price_max: Annotated[StrictInt, Field(ge=0)] | None = None
+    duration_min: NonNegativeCount | None = None
+    duration_max: NonNegativeCount | None = None
+    inspect_scenario: Literal["original", "outlier_excluded"] | None = None
+    inspect_bin: NonNegativeCount | None = None
+    observation_limit: Annotated[StrictInt, Field(ge=1, le=100)] | None = None
+
+    @model_validator(mode="after")
+    def validate_filter_and_inspection_ranges(self) -> IndiaFareIntelligenceRequest:
+        if (
+            self.journey_date_from is not None
+            and self.journey_date_to is not None
+            and self.journey_date_from > self.journey_date_to
+        ):
+            raise ValueError(
+                "journey_date_from must be on or before journey_date_to."
+            )
+        if (
+            self.price_min is not None
+            and self.price_max is not None
+            and self.price_min > self.price_max
+        ):
+            raise ValueError("price_min must be less than or equal to price_max.")
+        if (
+            self.duration_min is not None
+            and self.duration_max is not None
+            and self.duration_min > self.duration_max
+        ):
+            raise ValueError(
+                "duration_min must be less than or equal to duration_max."
+            )
+        if (self.inspect_scenario is None) != (self.inspect_bin is None):
+            raise ValueError(
+                "inspect_scenario and inspect_bin must be supplied together."
+            )
+        if "observation_limit" in self.model_fields_set:
+            if self.observation_limit is None:
+                raise ValueError(
+                    "observation_limit must be between 1 and 100 when supplied."
+                )
+            if self.inspect_scenario is None:
+                raise ValueError("observation_limit requires inspection.")
+        return self
+
+
+class _FareResultModel(SchemaModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class FareInputCounts(_FareResultModel):
+    input_count: NonNegativeCount
+    valid_original_count: NonNegativeCount
+    missing_count: NonNegativeCount
+    invalid_count: NonNegativeCount
+
+
+class FareOutlierExclusion(_FareResultModel):
+    source_scenario: Literal["original"]
+    rule: Literal["Tukey 1.5 × IQR"]
+    quartile_method: Literal["type_7"]
+    analysis_available: StrictBool
+    unavailability_reason: FareOutlierReason | None
+    lower_fence: FareNumberOrNone
+    upper_fence: FareNumberOrNone
+    low_outlier_count: NonNegativeCount | None
+    high_outlier_count: NonNegativeCount | None
+    total_outlier_count: NonNegativeCount | None
+    low_outlier_percentage: StrictFloat | None
+    high_outlier_percentage: StrictFloat | None
+    total_outlier_percentage: StrictFloat | None
+    excluded_observation_count: NonNegativeCount
+    cohort_status: Literal["applied", "not_applied"]
+    cohort_reason: FareOutlierReason | None
+    outlier_excluded_cohort_equals_original: StrictBool
+
+
+class FareEvidenceQuality(_FareResultModel):
+    category: FareEvidenceCategory
+    valid_observation_count: NonNegativeCount
+    basis: Literal["valid_observation_count"]
+
+
+class FareDistribution(_FareResultModel):
+    observation_count: NonNegativeCount
+    price_min: NonNegativeCount | None
+    price_max: NonNegativeCount | None
+    price_mean: FareNumberOrNone
+    price_median: FareNumberOrNone
+    price_p5: FareNumberOrNone
+    price_p10: FareNumberOrNone
+    price_p25: FareNumberOrNone
+    price_p75: FareNumberOrNone
+    price_p90: FareNumberOrNone
+    price_p95: FareNumberOrNone
+    price_iqr: FareNumberOrNone
+
+
+class FareVariability(_FareResultModel):
+    observation_count: NonNegativeCount
+    price_mean: FareNumberOrNone
+    price_median: FareNumberOrNone
+    price_variance: FareNumberOrNone
+    price_standard_deviation: FareNumberOrNone
+    price_coefficient_of_variation: FareNumberOrNone
+    price_mean_minus_median: FareNumberOrNone
+    price_q1: FareNumberOrNone
+    price_q3: FareNumberOrNone
+    price_iqr: FareNumberOrNone
+    outlier_analysis_available: StrictBool
+    outlier_lower_fence: FareNumberOrNone
+    outlier_upper_fence: FareNumberOrNone
+    low_outlier_count: NonNegativeCount | None
+    high_outlier_count: NonNegativeCount | None
+    total_outlier_count: NonNegativeCount | None
+    low_outlier_percentage: StrictFloat | None
+    high_outlier_percentage: StrictFloat | None
+    total_outlier_percentage: StrictFloat | None
+    outlier_analysis_unavailability_reason: FareOutlierReason | None
+    outlier_scope: Literal["original_cohort"]
+
+
+class FareHistogramBinning(_FareResultModel):
+    method: Literal["empty", "single_value", "freedman_diaconis", "sturges"]
+    bin_count: NonNegativeCount
+    bin_width: FareNumberOrNone
+    estimated_bin_width: StrictFloat | None
+
+
+class FareUnavailableHistogramBinning(_FareResultModel):
+    method: Literal["unavailable"]
+    bin_count: NonNegativeCount
+    bin_width: None
+    estimated_bin_width: None
+
+
+class FareHistogramBin(_FareResultModel):
+    index: NonNegativeCount
+    lower_bound: FareNumber
+    upper_bound: FareNumber
+    count: NonNegativeCount
+    percentage: StrictFloat
+    cumulative_count: NonNegativeCount
+    cumulative_percentage: StrictFloat
+    upper_inclusive: StrictBool
+
+
+class FareHistogramInspection(_FareResultModel):
+    bin_index: NonNegativeCount
+    total_count: NonNegativeCount
+    observations: list[NonNegativeCount]
+    truncated: StrictBool
+
+
+class FareRangeExplorerResult(_FareResultModel):
+    scenario: Literal["original", "outlier_excluded"]
+    source_observation_count: NonNegativeCount
+    observation_count: NonNegativeCount
+    excluded_outlier_count: NonNegativeCount
+    outlier_analysis_available: StrictBool
+    binning: FareHistogramBinning
+    bins: list[FareHistogramBin]
+    inspection: FareHistogramInspection | None
+
+
+class FareRangeExplorerFallback(_FareResultModel):
+    available: Literal[False]
+    unavailability_reason: Literal[
+        "numeric_representation_unavailable", "calculation_error"
+    ]
+    scenario: Literal["original", "outlier_excluded"]
+    source_observation_count: NonNegativeCount
+    observation_count: NonNegativeCount
+    excluded_outlier_count: NonNegativeCount
+    outlier_analysis_available: StrictBool
+    binning: FareUnavailableHistogramBinning
+    bins: list[FareHistogramBin]
+    inspection: None
+
+    @model_validator(mode="after")
+    def validate_empty_fallback(self) -> FareRangeExplorerFallback:
+        if self.bins:
+            raise ValueError("fallback range results cannot contain bins.")
+        return self
+
+
+FareRangeExplorer = FareRangeExplorerResult | FareRangeExplorerFallback
+
+
+class FareIntelligenceObservationCounts(_FareResultModel):
+    input_count: NonNegativeCount
+    valid_count: NonNegativeCount
+    missing_count: NonNegativeCount
+    invalid_count: NonNegativeCount
+    excluded_count: NonNegativeCount
+
+
+class FareMetricOutliers(_FareResultModel):
+    available: StrictBool
+    unavailability_reason: FareOutlierReason | None
+    scope: Literal["original_cohort"]
+    valid_observation_count: NonNegativeCount
+    rule: Literal["Tukey 1.5 × IQR"]
+    lower_fence: FareNumberOrNone
+    upper_fence: FareNumberOrNone
+    low_count: NonNegativeCount | None
+    high_count: NonNegativeCount | None
+    total_count: NonNegativeCount | None
+    low_percentage: StrictFloat | None
+    high_percentage: StrictFloat | None
+    total_percentage: StrictFloat | None
+
+
+class FareMetricMeanMedian(_FareResultModel):
+    available: StrictBool
+    unavailability_reason: Literal[
+        "no_valid_observations", "calculation_error"
+    ] | None
+    mean: FareNumberOrNone
+    median: FareNumberOrNone
+    signed_difference: FareNumberOrNone
+    absolute_difference: FareNumberOrNone
+    difference_in_iqr_units: FareNumberOrNone
+    assessment: Literal["not_classified"]
+
+
+class FareMetricVariability(_FareResultModel):
+    available: StrictBool
+    unavailability_reason: Literal[
+        "no_valid_observations", "calculation_error"
+    ] | None
+    variance: FareNumberOrNone
+    standard_deviation: FareNumberOrNone
+    coefficient_of_variation: FareNumberOrNone
+    coefficient_of_variation_unavailability_reason: Literal[
+        "no_valid_observations", "calculation_error", "non_positive_mean"
+    ] | None
+    iqr: FareNumberOrNone
+    assessment: Literal["not_classified"]
+
+
+class FareMetricConcentration(_FareResultModel):
+    available: StrictBool
+    unavailability_reason: Literal[
+        "no_valid_observations", "calculation_error"
+    ] | None
+    method: Literal["exact_fare_hhi"]
+    index: StrictFloat | None
+    effective_distinct_fare_count: StrictFloat | None
+    distinct_fare_count: NonNegativeCount
+    largest_exact_fare_count: NonNegativeCount
+    largest_exact_fare_percentage: StrictFloat | None
+    assessment: Literal["not_classified"]
+
+
+class FareIntelligenceMetrics(_FareResultModel):
+    outliers: FareMetricOutliers
+    mean_median: FareMetricMeanMedian
+    variability: FareMetricVariability
+    concentration: FareMetricConcentration
+
+
+class FareEvidenceQualityInsightEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    category: FareEvidenceCategory
+    basis: Literal["valid_observation_count"]
+
+
+class FareDataQualityInsightEvidence(_FareResultModel):
+    input_count: NonNegativeCount
+    valid_count: NonNegativeCount
+    missing_count: NonNegativeCount
+    invalid_count: NonNegativeCount
+    excluded_count: NonNegativeCount
+
+
+class FareOutlierFindingEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    scope: Literal["original_cohort"]
+    rule: Literal["Tukey 1.5 × IQR"]
+    lower_fence: FareNumber
+    upper_fence: FareNumber
+    low_count: NonNegativeCount
+    high_count: NonNegativeCount
+    total_count: NonNegativeCount
+    low_percentage: StrictFloat
+    high_percentage: StrictFloat
+    total_percentage: StrictFloat
+
+
+class FareOutlierUnavailableEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    scope: Literal["original_cohort"]
+    reason: FareOutlierReason
+    rule: Literal["Tukey 1.5 × IQR"]
+
+
+class FareMeanMedianDescriptiveEvidence(_FareResultModel):
+    mean: FareNumber
+    median: FareNumber
+    signed_difference: FareNumber
+    absolute_difference: FareNumber
+    iqr: FareNumberOrNone
+    difference_in_iqr_units: FareNumberOrNone
+    normalization_unavailability_reason: Literal[
+        "calculation_error", "zero_iqr"
+    ] | None
+
+
+class FareMeanMedianUnavailableEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    reason: Literal["no_valid_observations", "calculation_error"]
+
+
+class FareVariabilityDescriptiveEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    variance: FareNumber
+    standard_deviation: FareNumber
+    coefficient_of_variation: FareNumberOrNone
+    coefficient_of_variation_unavailability_reason: Literal[
+        "no_valid_observations", "calculation_error", "non_positive_mean"
+    ] | None
+    iqr: FareNumberOrNone
+
+
+class FareVariabilityUnavailableEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    reason: Literal["no_valid_observations", "calculation_error"]
+
+
+class FareConcentrationDescriptiveEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    index: StrictFloat
+    effective_distinct_fare_count: StrictFloat
+    distinct_fare_count: NonNegativeCount
+    largest_exact_fare_count: NonNegativeCount
+    largest_exact_fare_percentage: StrictFloat
+
+
+class FareConcentrationUnavailableEvidence(_FareResultModel):
+    valid_observation_count: NonNegativeCount
+    distinct_fare_count: NonNegativeCount
+    largest_exact_fare_count: NonNegativeCount
+    reason: Literal["no_valid_observations", "calculation_error"]
+
+
+class FareEvidenceQualityInsight(_FareResultModel):
+    code: Literal["evidence_quality"]
+    status: Literal["descriptive"]
+    message: StrictStr
+    evidence: FareEvidenceQualityInsightEvidence
+
+
+class FareDataQualityInsight(_FareResultModel):
+    code: Literal["data_quality"]
+    status: Literal["descriptive"]
+    message: StrictStr
+    evidence: FareDataQualityInsightEvidence
+
+
+class FareOutliersInsight(_FareResultModel):
+    code: Literal["outliers"]
+    status: Literal["finding", "unavailable"]
+    message: StrictStr
+    evidence: FareOutlierFindingEvidence | FareOutlierUnavailableEvidence
+
+    @model_validator(mode="after")
+    def validate_status_evidence(self) -> FareOutliersInsight:
+        if (self.status == "finding") != isinstance(
+            self.evidence, FareOutlierFindingEvidence
+        ):
+            raise ValueError("outlier status does not match its evidence.")
+        return self
+
+
+class FareMeanMedianInsight(_FareResultModel):
+    code: Literal["mean_median"]
+    status: Literal["descriptive", "unavailable"]
+    message: StrictStr
+    evidence: FareMeanMedianDescriptiveEvidence | FareMeanMedianUnavailableEvidence
+
+    @model_validator(mode="after")
+    def validate_status_evidence(self) -> FareMeanMedianInsight:
+        if (self.status == "descriptive") != isinstance(
+            self.evidence, FareMeanMedianDescriptiveEvidence
+        ):
+            raise ValueError("mean-median status does not match its evidence.")
+        return self
+
+
+class FareVariabilityInsight(_FareResultModel):
+    code: Literal["variability"]
+    status: Literal["descriptive", "unavailable"]
+    message: StrictStr
+    evidence: (
+        FareVariabilityDescriptiveEvidence | FareVariabilityUnavailableEvidence
+    )
+
+    @model_validator(mode="after")
+    def validate_status_evidence(self) -> FareVariabilityInsight:
+        if (self.status == "descriptive") != isinstance(
+            self.evidence, FareVariabilityDescriptiveEvidence
+        ):
+            raise ValueError("variability status does not match its evidence.")
+        return self
+
+
+class FareConcentrationInsight(_FareResultModel):
+    code: Literal["concentration"]
+    status: Literal["descriptive", "unavailable"]
+    message: StrictStr
+    evidence: (
+        FareConcentrationDescriptiveEvidence | FareConcentrationUnavailableEvidence
+    )
+
+    @model_validator(mode="after")
+    def validate_status_evidence(self) -> FareConcentrationInsight:
+        if (self.status == "descriptive") != isinstance(
+            self.evidence, FareConcentrationDescriptiveEvidence
+        ):
+            raise ValueError("concentration status does not match its evidence.")
+        return self
+
+
+FareInsight = (
+    FareEvidenceQualityInsight
+    | FareDataQualityInsight
+    | FareOutliersInsight
+    | FareMeanMedianInsight
+    | FareVariabilityInsight
+    | FareConcentrationInsight
+)
+
+
+class FareIntelligenceResult(_FareResultModel):
+    observation_counts: FareIntelligenceObservationCounts
+    evidence_quality: FareEvidenceQuality
+    metrics: FareIntelligenceMetrics
+    insights: list[FareInsight]
+
+    @model_validator(mode="after")
+    def validate_insight_order(self) -> FareIntelligenceResult:
+        expected_codes = [
+            "evidence_quality",
+            "data_quality",
+            "outliers",
+            "mean_median",
+            "variability",
+            "concentration",
+        ]
+        if [insight.code for insight in self.insights] != expected_codes:
+            raise ValueError("insights must contain the six codes in output order.")
+        return self
+
+
+class FareScenario(_FareResultModel):
+    observation_count: NonNegativeCount
+    evidence_quality: FareEvidenceQuality
+    distribution: FareDistribution
+    variability: FareVariability
+    range_explorer: FareRangeExplorer
+    intelligence: FareIntelligenceResult
+
+
+class FareScenarioResults(_FareResultModel):
+    original: FareScenario
+    outlier_excluded: FareScenario
+
+
+class IndiaFareIntelligenceData(_FareResultModel):
+    input_counts: FareInputCounts
+    outlier_exclusion: FareOutlierExclusion
+    scenarios: FareScenarioResults
+
+
+class IndiaFareIntelligenceResponse(SuccessResponse[IndiaFareIntelligenceData]):
+    """Standard success envelope for India Fare Intelligence."""
