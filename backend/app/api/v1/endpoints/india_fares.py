@@ -200,7 +200,9 @@ def compare_india_fares(
     description=(
         "Returns fare intelligence for the historical observations matching the "
         "approved discovery filters. Optional histogram inspection is limited "
-        "to a selected scenario and bin; results are not live fare availability."
+        "to a selected scenario and bin; results are not live fare availability. "
+        "The historical dataset does not establish the currency of fare values, "
+        "and no currency is assigned; do not infer INR or convert the values."
     ),
     responses={
         503: {
@@ -222,17 +224,51 @@ def read_india_fare_intelligence(
         description="Exact destination label.",
     ),
     total_stops: int | None = Query(default=None, ge=0),
-    journey_date_from: date | None = Query(default=None),
-    journey_date_to: date | None = Query(default=None),
-    price_min: int | None = Query(default=None, ge=0),
-    price_max: int | None = Query(default=None, ge=0),
+    journey_date_from: date | None = Query(
+        default=None,
+        description=(
+            "Inclusive lower bound on the parsed journey date, not an "
+            "observation or collection timestamp."
+        ),
+    ),
+    journey_date_to: date | None = Query(
+        default=None,
+        description=(
+            "Inclusive upper bound on the parsed journey date, not an "
+            "observation or collection timestamp."
+        ),
+    ),
+    price_min: int | None = Query(
+        default=None,
+        ge=0,
+        description=(
+            "Minimum fare value; no currency is assigned, so do not infer "
+            "INR or convert it."
+        ),
+    ),
+    price_max: int | None = Query(
+        default=None,
+        ge=0,
+        description=(
+            "Maximum fare value; no currency is assigned, so do not infer "
+            "INR or convert it."
+        ),
+    ),
     duration_min: int | None = Query(default=None, ge=0),
     duration_max: int | None = Query(default=None, ge=0),
     inspect_scenario: Literal["original", "outlier_excluded"] | None = Query(
         default=None,
     ),
     inspect_bin: int | None = Query(default=None, ge=0),
-    observation_limit: int | None = Query(default=None, ge=1, le=100),
+    observation_limit: int | None = Query(
+        default=None,
+        ge=1,
+        le=100,
+        description=(
+            "When inspection is requested and this is omitted, the effective "
+            "default is 25 observations."
+        ),
+    ),
 ) -> IndiaFareIntelligenceResponse:
     query_values = {
         "airline": airline,
